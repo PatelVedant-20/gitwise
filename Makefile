@@ -1,13 +1,21 @@
-.PHONY: dev test lint migrate
+.PHONY: dev api web lint test migrate
 
 dev:
-	@echo todo
+	docker compose up -d --wait
+	$(MAKE) -j2 api web
 
-test:
-	@echo todo
+api:
+	cd backend && uv run uvicorn app.main:create_app --factory --reload
+
+web:
+	cd frontend && pnpm dev
 
 lint:
-	@echo todo
+	cd backend && uv run ruff check . && uv run mypy app
+	cd frontend && pnpm lint && pnpm typecheck
+
+test:
+	cd backend && uv run pytest
 
 migrate:
-	@echo todo
+	@echo "added in Phase 3"
