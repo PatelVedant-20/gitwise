@@ -1,0 +1,12 @@
+# Architecture Decision Records
+
+| # | Title | Status |
+|---|-------|--------|
+| [0001](0001-pgvector-over-separate-vector-db.md) | Use pgvector in the app Postgres, not a separate vector database | Accepted |
+| [0002](0002-celery-over-fastapi-background-tasks.md) | Use Celery with Redis for ingestion jobs | Accepted |
+| [0003](0003-sse-over-websockets.md) | Use SSE for job progress and chat tokens | Accepted |
+| [0004](0004-litellm-as-only-llm-entry-point.md) | Route every LLM call through services/llm.py using LiteLLM | Accepted |
+| [0005](0005-gemini-embeddings-at-768-dimensions.md) | Use gemini-embedding-001 at 768 dimensions | Accepted |
+| [0006](0006-monorepo-with-generated-client-types.md) | One monorepo with frontend types generated from OpenAPI | Accepted |
+
+New ADRs copy the template in any existing file and take the next number.
