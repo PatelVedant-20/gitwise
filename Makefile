@@ -1,4 +1,4 @@
-.PHONY: dev api web lint test migrate
+.PHONY: dev api web lint test migrate seed
 
 dev:
 	docker compose up -d --wait
@@ -19,3 +19,6 @@ test:
 
 migrate:
 	cd backend && uv run alembic upgrade head
+
+seed:
+	cd backend && uv run python -m app.db.seed

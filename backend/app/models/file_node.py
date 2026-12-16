@@ -6,7 +6,8 @@ from app.db.base import Base
 
 class FileNode(Base):
     __tablename__ = "file_nodes"
-    # The unique constraint's index also serves lookups by repo_id and path.
+    # No separate (repo_id, path) index: the unique constraint already provides
+    # one, and it also serves lookups by repo_id alone.
     __table_args__ = (UniqueConstraint("repo_id", "path"),)
 
     id: Mapped[int] = mapped_column(Integer, Identity(), primary_key=True)
