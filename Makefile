@@ -18,4 +18,4 @@ test:
 	cd backend && uv run pytest
 
 migrate:
-	@echo "added in Phase 3"
+	cd backend && uv run alembic upgrade head

@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "GitWise API"
 requires-python = ">=3.12"
 dependencies = [
+    "alembic>=1.20.1",
     "asyncpg>=0.32.0",
     "fastapi>=0.168.1",
     "sqlalchemy[asyncio]>=2.1.10",
@@ -12,6 +13,9 @@ dependencies = [
 
 [tool.ruff]
 line-length = 100
+# Alembic generates these files from its own template, which does not follow our
+# lint or format rules. Exclude only the revisions; env.py is still checked.
+extend-exclude = ["alembic/versions"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
