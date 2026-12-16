@@ -15,16 +15,20 @@ from app.db.session import DATABASE_URL
 
 config = context.config
 
-if config.config_file_name is not None:
+# Programmatic callers (the tests) can switch off logging setup, which would
+# otherwise disable their loggers.
+if config.config_file_name is not None and config.attributes.get("configure_logger", True):
     fileConfig(config.config_file_name)
 
 target_metadata = Base.metadata
+# alembic.ini sets no URL. Programmatic callers can set one to override DATABASE_URL.
+database_url = config.get_main_option("sqlalchemy.url") or DATABASE_URL
 
 
 def run_migrations_offline() -> None:
     """Emit SQL to the script output without connecting to the database."""
     context.configure(
-        url=DATABASE_URL,
+        url=database_url,
         target_metadata=target_metadata,
         compare_type=True,
         literal_binds=True,
@@ -44,7 +48,7 @@ def do_run_migrations(connection: Connection) -> None:
 
 async def run_migrations_online() -> None:
     """Connect with a throwaway engine and run migrations."""
-    connectable = create_async_engine(DATABASE_URL, poolclass=pool.NullPool)
+    connectable = create_async_engine(database_url, poolclass=pool.NullPool)
 
     async with connectable.connect() as connection:
         await connection.run_sync(do_run_migrations)

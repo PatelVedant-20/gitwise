@@ -1,0 +1,124 @@
+"""Database fixtures.
+
+Tests run against a separate database (TEST_DATABASE_URL, default gitwise_test).
+It is created and migrated on first use and kept afterwards to make reruns fast.
+Every test runs in a transaction that is rolled back, so no rows stay behind.
+If a migration that was already applied is edited or removed, drop the test
+database and it will be rebuilt.
+"""
+
+import asyncio
+import os
+from collections.abc import AsyncIterator, Callable, Coroutine
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any
+
+import pytest
+from alembic.config import Config
+from sqlalchemy import make_url, text
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+from sqlalchemy.pool import NullPool
+
+from alembic import command
+from app.db.seed import fake_embedding
+from app.models import FileNode, Repository, User
+
+TEST_DATABASE_URL = os.getenv(
+    "TEST_DATABASE_URL", "postgresql+asyncpg://gitwise:gitwise@localhost:5433/gitwise_test"
+)
+ALEMBIC_INI = Path(__file__).resolve().parents[1] / "alembic.ini"
+
+
+def run_sync(coroutine: Coroutine[Any, Any, Any]) -> Any:
+    """Run a coroutine on its own thread, away from pytest-asyncio's event loop."""
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        return executor.submit(asyncio.run, coroutine).result()
+
+
+def alembic_config(url: str) -> Config:
+    config = Config(str(ALEMBIC_INI), attributes={"configure_logger": False})
+    # configparser treats % as interpolation, and URL-encoded passwords contain it.
+    config.set_main_option("sqlalchemy.url", url.replace("%", "%%"))
+    return config
+
+
+def migrate(url: str, action: Callable[[Config, str], None], revision: str) -> None:
+    # env.py calls asyncio.run, so this must not run inside an event loop.
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        executor.submit(action, alembic_config(url), revision).result()
+
+
+async def admin_execute(statement: str, **params: Any) -> Any:
+    """Run one statement outside a transaction on the server's "postgres" database."""
+    url = make_url(TEST_DATABASE_URL).set(database="postgres")
+    engine = create_async_engine(url, poolclass=NullPool, isolation_level="AUTOCOMMIT")
+    async with engine.connect() as connection:
+        result = await connection.execute(text(statement), params)
+        value = result.scalar() if result.returns_rows else None
+    await engine.dispose()
+    return value
+
+
+@pytest.fixture(scope="session")
+def test_database_url() -> str:
+    name = make_url(TEST_DATABASE_URL).database
+    # Guards against pointing the tests at a development or production database.
+    assert name and name.endswith("_test"), f"test database name must end in _test: {name}"
+    exists = run_sync(admin_execute("SELECT 1 FROM pg_database WHERE datname = :n", n=name))
+    if not exists:
+        run_sync(admin_execute(f'CREATE DATABASE "{name}"'))
+    migrate(TEST_DATABASE_URL, command.upgrade, "head")
+    return TEST_DATABASE_URL
+
+
+@pytest.fixture
+async def db_session(test_database_url: str) -> AsyncIterator[AsyncSession]:
+    engine = create_async_engine(test_database_url, poolclass=NullPool)
+    async with engine.connect() as connection:
+        transaction = await connection.begin()
+        # A commit inside a test releases a savepoint; the outer transaction
+        # stays open and is rolled back below.
+        async with AsyncSession(
+            bind=connection,
+            join_transaction_mode="create_savepoint",
+            expire_on_commit=False,
+        ) as session:
+            yield session
+        await transaction.rollback()
+    await engine.dispose()
+
+
+@pytest.fixture
+def fake_embedder() -> Callable[[str], list[float]]:
+    return fake_embedding
+
+
+@pytest.fixture
+async def user(db_session: AsyncSession) -> User:
+    user = User(github_id=1, login="octocat")
+    db_session.add(user)
+    await db_session.flush()
+    return user
+
+
+@pytest.fixture
+async def repo(db_session: AsyncSession, user: User) -> Repository:
+    repo = Repository(
+        user_id=user.id,
+        owner="octocat",
+        name="hello",
+        default_branch="main",
+        commit_sha="a" * 40,
+    )
+    db_session.add(repo)
+    await db_session.flush()
+    return repo
+
+
+@pytest.fixture
+async def file_node(db_session: AsyncSession, repo: Repository) -> FileNode:
+    node = FileNode(repo_id=repo.id, path="app/main.py")
+    db_session.add(node)
+    await db_session.flush()
+    return node
