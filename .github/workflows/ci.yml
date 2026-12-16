@@ -10,11 +10,28 @@ jobs:
     defaults:
       run:
         working-directory: backend
+    services:
+      db:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: gitwise
+          POSTGRES_PASSWORD: gitwise
+          POSTGRES_DB: gitwise
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U gitwise"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql+asyncpg://gitwise:gitwise@localhost:5432/gitwise_test
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
       - run: uv sync
       - run: uv run ruff check .
+      - run: uv run ruff format --check .
       - run: uv run mypy app
       - run: uv run pytest
 
