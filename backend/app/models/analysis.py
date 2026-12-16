@@ -19,6 +19,7 @@ class AnalysisKind(StrEnum):
 class Analysis(Base):
     __tablename__ = "analyses"
     # One row per kind per repository, so a re-run updates the existing row.
+    # No separate (repo_id, kind) index: the unique constraint already provides one.
     __table_args__ = (UniqueConstraint("repo_id", "kind"),)
 
     id: Mapped[int] = mapped_column(Integer, Identity(), primary_key=True)

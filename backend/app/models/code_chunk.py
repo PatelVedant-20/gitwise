@@ -5,6 +5,7 @@ from sqlalchemy import (
     Computed,
     ForeignKey,
     Identity,
+    Index,
     Integer,
     String,
     Text,
@@ -26,6 +27,17 @@ class CodeChunk(Base):
     __table_args__ = (
         CheckConstraint("start_line >= 1", name="start_line_positive"),
         CheckConstraint("end_line >= start_line", name="line_order"),
+        # Approximate nearest-neighbour search by cosine distance (<=>).
+        Index(
+            "ix_code_chunks_embedding",
+            "embedding",
+            postgresql_using="hnsw",
+            postgresql_ops={"embedding": "vector_cosine_ops"},
+            postgresql_with={"m": 16, "ef_construction": 64},
+        ),
+        Index("ix_code_chunks_tsv", "tsv", postgresql_using="gin"),
+        Index("ix_code_chunks_repo_id", "repo_id"),
+        Index("ix_code_chunks_file_id", "file_id"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
