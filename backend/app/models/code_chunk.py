@@ -30,8 +30,7 @@ class CodeChunk(Base):
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     repo_id: Mapped[int] = mapped_column(ForeignKey("repositories.id", ondelete="CASCADE"))
-    # No foreign key yet: file_nodes arrives in the next commit, which adds it.
-    file_id: Mapped[int] = mapped_column(Integer)
+    file_id: Mapped[int] = mapped_column(ForeignKey("file_nodes.id", ondelete="CASCADE"))
     # Copy of the file path, needed by the generated tsv column and for citations.
     path: Mapped[str] = mapped_column(Text)
     start_line: Mapped[int] = mapped_column(Integer)

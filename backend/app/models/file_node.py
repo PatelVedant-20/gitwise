@@ -1,0 +1,20 @@
+from sqlalchemy import ForeignKey, Identity, Integer, String, Text, UniqueConstraint, text
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.db.base import Base
+
+
+class FileNode(Base):
+    __tablename__ = "file_nodes"
+    # The unique constraint's index also serves lookups by repo_id and path.
+    __table_args__ = (UniqueConstraint("repo_id", "path"),)
+
+    id: Mapped[int] = mapped_column(Integer, Identity(), primary_key=True)
+    repo_id: Mapped[int] = mapped_column(ForeignKey("repositories.id", ondelete="CASCADE"))
+    path: Mapped[str] = mapped_column(Text)
+    language: Mapped[str | None] = mapped_column(String(32))
+    loc: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    # Maximum cyclomatic complexity of any function in the file.
+    complexity: Mapped[int | None] = mapped_column(Integer)
+    # Number of commits touching the file in the last 6 months.
+    churn: Mapped[int | None] = mapped_column(Integer)
