@@ -4,7 +4,9 @@ version = "0.1.0"
 description = "GitWise API"
 requires-python = ">=3.12"
 dependencies = [
+    "asyncpg>=0.32.0",
     "fastapi>=0.168.1",
+    "sqlalchemy[asyncio]>=2.1.10",
     "uvicorn[standard]>=0.57.0",
 ]
 
