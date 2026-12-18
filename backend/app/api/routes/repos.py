@@ -21,7 +21,7 @@ router = APIRouter(prefix="/repos", tags=["repos"])
     dependencies=[Depends(rate_limit("import", get_settings().import_rate_limit, 60))],
     responses={
         200: {"model": ImportResponse, "description": "This commit is already indexed."},
-        **error_responses(401, 403, 404, 409, 422, 429, 502, 503),
+        **error_responses(401, 403, 404, 422, 429, 502, 503),
     },
 )
 async def import_repo(

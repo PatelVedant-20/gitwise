@@ -29,11 +29,11 @@ class Repository(Base):
     __table_args__ = (UniqueConstraint("owner", "name", "commit_sha"),)
 
     id: Mapped[int] = mapped_column(Integer, Identity(), primary_key=True)
-    # Nullable because one (owner, name, commit_sha) row is shared between users:
-    # a second user importing the same SHA sees the first user's copy. Accepted
-    # for the MVP. Deleting that first user also deletes the shared row.
+    # Only records who imported it first. One (owner, name, commit_sha) row is shared
+    # between users, and access goes through user_repos (ADR-0008). SET NULL keeps the
+    # shared row when that first user is deleted.
     user_id: Mapped[int | None] = mapped_column(
-        ForeignKey("users.id", ondelete="CASCADE"), index=True
+        ForeignKey("users.id", ondelete="SET NULL"), index=True
     )
     # owner and name keep the canonical casing returned by GitHub, not what the
     # user typed, so the unique constraint does not see two casings of one repo.

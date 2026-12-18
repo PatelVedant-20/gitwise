@@ -1,22 +1,24 @@
 # ADR-0008: Who can read a repo, and what a repeat import does
-- Status: Accepted
+- Status: Accepted (amended 2026-12-18: `user_repos` link table)
 - Date: 2026-12-18
 
 ## Context
-`repositories` has one row per `(owner, name, commit_sha)`, shared between users (Phase 3). Importing a commit that is already indexed returns the existing row. If reads were owner-only, a second user would get a repo id they cannot open. Everything indexed is public GitHub code, so there is no private data to protect.
+`repositories` has one row per `(owner, name, commit_sha)`, shared between users (Phase 3). Importing a commit that is already indexed reuses the existing row. Everything indexed is public GitHub code, so there is no private data to protect.
 
 ## Decision
-- A signed-in user can read a repo, and the job behind it, if they own it **or** its status is `ready`. Anything else returns `404 not_found` (never 403, so ids do not leak existence).
-- `GET /repos` lists only the repos the user owns.
-- Importing a commit that is `ready` returns `200` with the existing row. One that is `queued` or `indexing` and owned by the same user returns `202` with the live job. If another user owns it, the response is `409 import_in_progress`. A `failed` one is reset and re-queued, and the retrying user takes it over.
+- **Links.** `user_repos(user_id, repo_id, created_at)` records which users have imported a repo. `POST /repos` creates the caller's link on every path (200 and 202), and repeating it changes nothing.
+- **Listing.** `GET /repos` lists the repos the user is linked to, newest link first.
+- **Reading.** A user can read a repo, and the job behind it, if they are linked to it **or** its status is `ready`. Anything else is `404 not_found` (never 403, so ids do not leak existence).
+- **Repeat imports.** A `ready` commit returns `200`. A `queued` or `indexing` one returns `202` with the shared live job, so every importer can follow the same job. A `failed` one is reset and re-queued once.
+- **Ownership.** `repositories.user_id` only records the first importer and is no longer used for access. Its foreign key is `ON DELETE SET NULL`, so deleting that user does not delete a repo other users are linked to.
 - Two imports racing on the same commit are settled by the unique constraint: the loser reads the winner's row.
 
 ## Alternatives considered
-- **Owner-only reads:** simplest, but breaks the `200 existing repo` flow for a second user.
-- **A `user_repos` link table:** correct and gives each user their own list, but needs a migration and a data model decision that belongs with later features.
+- **Owner-only reads:** breaks the `200 existing repo` flow for a second user.
 - **Copy the data per user:** multiplies chunks and vectors against the 1 GB database cap.
+- **Keep one owner and take over on retry (the first version):** needed special cases (409 while someone else was importing) and hid repos from the other users.
 
 ## Consequences
-- A second user's list does not show a repo they imported but do not own. Fix with a link table when it matters.
-- Deleting the owner deletes the shared repo (Phase 3 behaviour).
-- Repo ids are sequential, so anyone signed in can read any `ready` repo by id. Acceptable because the data is public.
+- Every user has their own dashboard entry for a shared repo, and the 409 `import_in_progress` case is gone.
+- Deleting a user removes only their links. A repo with no links and no one reading it is not cleaned up yet; pruning old commits is covered in ADR-0009.
+- Repo ids are sequential, so any signed-in user can read any `ready` repo by id. Acceptable because the data is public.

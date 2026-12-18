@@ -1,7 +1,7 @@
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import IngestionJob, JobStage, Repository, RepoStatus, User
+from app.models import IngestionJob, JobStage, Repository, RepoStatus, User, UserRepo
 from tests.tokens import auth_headers
 
 ME = auth_headers(github_id=601, login="me")
@@ -32,6 +32,7 @@ async def make_repo(
     )
     session.add(repo)
     await session.flush()
+    session.add(UserRepo(user_id=owner.id, repo_id=repo.id))
     job = IngestionJob(repo_id=repo.id, stage=JobStage.EMBEDDING, progress=40)
     session.add(job)
     await session.flush()
@@ -113,8 +114,21 @@ async def test_indexed_repo_is_readable_by_anyone_signed_in(
     repo, job = await make_repo(db_session, me, status=RepoStatus.READY)
     assert (await client.get(f"/api/v1/repos/{repo.id}", headers=OTHER)).status_code == 200
     assert (await client.get(f"/api/v1/jobs/{job.id}", headers=OTHER)).status_code == 200
-    # But it is not in their own list.
+    # But it is not in their own list until they import it.
     assert (await client.get("/api/v1/repos", headers=OTHER)).json()["total"] == 0
+
+
+async def test_linked_repo_is_readable_before_it_is_ready(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    me = await make_user(db_session, 601)
+    other = await make_user(db_session, 602)
+    repo, job = await make_repo(db_session, me)
+    db_session.add(UserRepo(user_id=other.id, repo_id=repo.id))
+    await db_session.flush()
+    assert (await client.get(f"/api/v1/repos/{repo.id}", headers=OTHER)).status_code == 200
+    assert (await client.get(f"/api/v1/jobs/{job.id}", headers=OTHER)).status_code == 200
+    assert (await client.get("/api/v1/repos", headers=OTHER)).json()["total"] == 1
 
 
 async def test_get_job(client: AsyncClient, db_session: AsyncSession) -> None:

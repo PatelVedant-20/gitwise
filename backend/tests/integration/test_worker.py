@@ -46,10 +46,12 @@ async def committed_job(
         job = IngestionJob(repo_id=repo.id)
         session.add(job)
         await session.commit()
-        job_id, user_id = job.id, user.id
+        job_id, user_id, repo_id = job.id, user.id, repo.id
     yield job_id
     async with session_factory() as session:
-        await session.execute(delete(User).where(User.id == user_id))  # Cascades to the rest.
+        # Deleting the repository cascades to its job; the user is deleted separately.
+        await session.execute(delete(Repository).where(Repository.id == repo_id))
+        await session.execute(delete(User).where(User.id == user_id))
         await session.commit()
 
 

@@ -10,7 +10,6 @@ _DESCRIPTIONS = {
     422: "Validation failed (`validation_error`, `repo_too_large`, `repo_empty`).",
     429: "Rate limit or daily quota reached (`rate_limited`, `quota_exceeded`).",
     403: "Not allowed (`repo_private`).",
-    409: "Conflict (`import_in_progress`).",
     502: "GitHub failed (`github_unavailable`).",
     503: "Temporarily unavailable (`github_rate_limited`, `queue_unavailable`).",
 }

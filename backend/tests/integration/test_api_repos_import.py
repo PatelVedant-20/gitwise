@@ -1,7 +1,7 @@
 import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_enqueue_ingest
@@ -90,16 +90,59 @@ async def test_repeat_import_while_queued_reuses_the_job(
     assert len(enqueued) == 1
 
 
-async def test_other_users_running_import_is_a_conflict(
+async def test_other_users_import_of_a_running_commit_shares_the_job(
     client: AsyncClient, enqueued: list[int]
 ) -> None:
+    other_headers = auth_headers(github_id=502, login="other")
     with mock_github():
-        await client.post("/api/v1/repos", json=URL, headers=HEADERS)
-        other = await client.post(
-            "/api/v1/repos", json=URL, headers=auth_headers(github_id=502, login="other")
-        )
-    assert other.status_code == 409
-    assert other.json()["error"]["code"] == "import_in_progress"
+        first = await client.post("/api/v1/repos", json=URL, headers=HEADERS)
+        other = await client.post("/api/v1/repos", json=URL, headers=other_headers)
+    assert other.status_code == 202
+    assert other.json()["job_id"] == first.json()["job_id"]
+    assert len(enqueued) == 1
+    # Both can follow the job and see the repo in their own list.
+    for headers in (HEADERS, other_headers):
+        job = await client.get(f"/api/v1/jobs/{first.json()['job_id']}", headers=headers)
+        assert job.status_code == 200
+        listing = await client.get("/api/v1/repos", headers=headers)
+        assert [r["id"] for r in listing.json()["items"]] == [first.json()["repo_id"]]
+
+
+async def test_second_user_importing_an_indexed_repo_sees_it_in_their_list(
+    client: AsyncClient, db_session: AsyncSession, enqueued: list[int]
+) -> None:
+    other_headers = auth_headers(github_id=503, login="second")
+    with mock_github():
+        first = await client.post("/api/v1/repos", json=URL, headers=HEADERS)
+    repo = await db_session.get(Repository, first.json()["repo_id"])
+    assert repo is not None
+    repo.status = RepoStatus.READY
+    await db_session.flush()
+    enqueued.clear()
+
+    assert (await client.get("/api/v1/repos", headers=other_headers)).json()["total"] == 0
+    with mock_github():
+        second = await client.post("/api/v1/repos", json=URL, headers=other_headers)
+    assert second.status_code == 200
+    assert enqueued == []
+    listing = await client.get("/api/v1/repos", headers=other_headers)
+    assert [r["id"] for r in listing.json()["items"]] == [repo.id]
+    # Importing again does not duplicate the link.
+    with mock_github():
+        await client.post("/api/v1/repos", json=URL, headers=other_headers)
+    assert (await client.get("/api/v1/repos", headers=other_headers)).json()["total"] == 1
+
+
+async def test_deleting_the_first_importer_keeps_the_shared_repo(
+    client: AsyncClient, db_session: AsyncSession, enqueued: list[int]
+) -> None:
+    other_headers = auth_headers(github_id=504, login="kept")
+    with mock_github():
+        first = await client.post("/api/v1/repos", json=URL, headers=HEADERS)
+        await client.post("/api/v1/repos", json=URL, headers=other_headers)
+    await db_session.execute(text("DELETE FROM users WHERE github_id = 501"))
+    listing = await client.get("/api/v1/repos", headers=other_headers)
+    assert [r["id"] for r in listing.json()["items"]] == [first.json()["repo_id"]]
 
 
 async def test_failed_import_is_retried(
@@ -113,14 +156,18 @@ async def test_failed_import_is_retried(
     repo.status, job.stage, job.error = RepoStatus.FAILED, JobStage.FAILED, "boom"
     await db_session.flush()
 
+    # A different user retrying a failed import gets their own link to it.
+    retrier = auth_headers(github_id=505, login="retrier")
     with mock_github():
-        retry = await client.post("/api/v1/repos", json=URL, headers=HEADERS)
+        retry = await client.post("/api/v1/repos", json=URL, headers=retrier)
     assert retry.status_code == 202
     assert retry.json()["job_id"] == first.json()["job_id"]
     await db_session.refresh(job)
     await db_session.refresh(repo)
     assert (job.stage, job.error, repo.status) == (JobStage.QUEUED, None, RepoStatus.QUEUED)
     assert len(enqueued) == 2
+    assert (await client.get("/api/v1/repos", headers=retrier)).json()["total"] == 1
+    assert (await client.get("/api/v1/repos", headers=HEADERS)).json()["total"] == 1
 
 
 async def test_oversized_repo_is_422_repo_too_large(
