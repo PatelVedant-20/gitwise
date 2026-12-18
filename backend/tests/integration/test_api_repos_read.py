@@ -142,6 +142,7 @@ async def test_get_job(client: AsyncClient, db_session: AsyncSession) -> None:
         "repo_id": repo.id,
         "stage": "embedding",
         "progress": 40,
+        "error_code": None,
         "error": None,
     }
 
@@ -155,3 +156,16 @@ async def test_non_integer_id_is_422(client: AsyncClient) -> None:
     response = await client.get("/api/v1/repos/abc", headers=ME)
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "validation_error"
+
+
+async def test_failed_job_exposes_only_the_safe_message(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    me = await make_user(db_session, 601)
+    _, job = await make_repo(db_session, me)
+    job.stage, job.error_code = JobStage.FAILED, "internal_error"
+    job.error = "Indexing failed unexpectedly. Please try again."
+    await db_session.flush()
+    body = (await client.get(f"/api/v1/jobs/{job.id}", headers=ME)).json()
+    assert (body["stage"], body["error_code"]) == ("failed", "internal_error")
+    assert "Traceback" not in body["error"]

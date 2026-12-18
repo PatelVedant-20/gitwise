@@ -147,6 +147,7 @@ async def _reuse(
     job.stage = JobStage.QUEUED
     job.progress = 0
     job.error = None
+    job.error_code = None
     job.started_at = None
     job.finished_at = None
     await session.commit()
@@ -164,6 +165,7 @@ async def _enqueue_or_fail(
         logger.exception("could not enqueue ingest task", extra={"job_id": job.id})
         repo.status = RepoStatus.FAILED
         job.stage = JobStage.FAILED
+        job.error_code = "queue_unavailable"
         job.error = "Could not queue the import."
         await session.commit()
         raise AppError(

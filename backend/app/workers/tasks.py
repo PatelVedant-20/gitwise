@@ -28,9 +28,9 @@ async def _process(job_id: int) -> None:
         await ingestion.process_job(session, job_id)
 
 
-async def _fail(job_id: int, message: str) -> None:
+async def _fail(job_id: int, exc: BaseException) -> None:
     async with task_session() as session:
-        await ingestion.fail_job(session, job_id, message)
+        await ingestion.fail_job(session, job_id, exc)
 
 
 # Celery ships no types, so mypy sees its decorators as untyped.
@@ -42,8 +42,6 @@ def ingest_repo(self: Any, job_id: int) -> None:
     except RetryableError as exc:
         if self.request.retries < MAX_RETRIES:
             raise self.retry(exc=exc, countdown=backoff_seconds(self.request.retries)) from exc
-        logger.error("ingest gave up after retries", extra={"job_id": job_id})
-        asyncio.run(_fail(job_id, f"Gave up after {MAX_RETRIES} retries: {exc}"))
+        asyncio.run(_fail(job_id, exc))
     except Exception as exc:
-        logger.exception("ingest failed", extra={"job_id": job_id})
-        asyncio.run(_fail(job_id, f"{type(exc).__name__}: {exc}"))
+        asyncio.run(_fail(job_id, exc))

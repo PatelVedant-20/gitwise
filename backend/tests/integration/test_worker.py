@@ -5,6 +5,7 @@ so these tests commit rows and delete them afterwards.
 """
 
 import asyncio
+import logging
 from collections.abc import AsyncIterator, Callable
 from typing import Any
 
@@ -100,15 +101,23 @@ async def test_failure_marks_job_and_repo_failed(
     committed_job: int,
     session_factory: async_sessionmaker[AsyncSession],
     monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     async def explode(session: AsyncSession, job_id: int) -> None:
         raise ValueError("parser blew up")
 
     monkeypatch.setattr(ingestion, "process_job", explode)
-    await run_in_thread(ingest_repo.run, committed_job)
+    with caplog.at_level(logging.ERROR, logger="app.ingestion"):
+        await run_in_thread(ingest_repo.run, committed_job)
+    # The full exception is logged with the job id.
+    record = next(r for r in caplog.records if r.message == "ingest failed")
+    assert record.job_id == committed_job  # type: ignore[attr-defined]
+    assert record.exc_info is not None and "parser blew up" in str(record.exc_info[1])
     job, repo = await read_state(session_factory, committed_job)
     assert job.stage == JobStage.FAILED
-    assert job.error == "ValueError: parser blew up"
+    assert job.error_code == "internal_error"
+    assert "parser blew up" not in (job.error or "")
+    assert "ValueError" not in (job.error or "")
     assert job.finished_at is not None
     assert repo.status == RepoStatus.FAILED
 
@@ -131,7 +140,8 @@ async def test_transient_errors_are_retried_then_fail(
     assert attempts == MAX_RETRIES + 1
     job, _ = await read_state(session_factory, committed_job)
     assert job.stage == JobStage.FAILED
-    assert "rate limited" in (job.error or "")
+    assert job.error_code == "temporarily_unavailable"
+    assert "rate limited" not in (job.error or "")
 
 
 async def test_transient_error_that_recovers_ends_done(
@@ -169,3 +179,27 @@ def test_backoff_grows_and_is_capped() -> None:
     assert 3 <= backoff_seconds(0) <= 7
     assert 7 <= backoff_seconds(1) <= 13
     assert backoff_seconds(20) <= 375
+
+
+async def test_user_safe_errors_pass_through(
+    committed_job: int,
+    session_factory: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def too_big(session: AsyncSession, job_id: int) -> None:
+        raise ingestion.IngestError("repo_too_large", "This repository is too large.")
+
+    monkeypatch.setattr(ingestion, "process_job", too_big)
+    await run_in_thread(ingest_repo.run, committed_job)
+    job, _ = await read_state(session_factory, committed_job)
+    assert (job.error_code, job.error) == ("repo_too_large", "This repository is too large.")
+
+
+async def test_retrying_a_failed_job_clears_the_error(
+    committed_job: int, session_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    async with session_factory() as session:
+        await ingestion.fail_job(session, committed_job, RuntimeError("x"))
+    await run_in_thread(ingest_repo.run, committed_job)
+    job, _ = await read_state(session_factory, committed_job)
+    assert (job.stage, job.error_code, job.error) == (JobStage.DONE, None, None)
