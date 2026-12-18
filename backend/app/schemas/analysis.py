@@ -66,3 +66,26 @@ class ComplexityReport(BaseModel):
     average_max_ccn: float | None = Field(description="Mean of each measured file's highest CCN.")
     flagged_total: int
     flagged: list[FlaggedFile] = Field(description="Worst first, capped; see `flagged_total`.")
+
+
+class Hotspot(BaseModel):
+    path: str
+    churn: int = Field(description="Sampled commits touching the file in the churn window.")
+    max_ccn: int = Field(description="Highest cyclomatic complexity of any function in the file.")
+    churn_norm: float = Field(description="churn divided by the highest churn in the repo, 0 to 1.")
+    complexity_norm: float = Field(
+        description="max_ccn divided by the highest in the repo, 0 to 1."
+    )
+    score: float = Field(description="churn_norm times complexity_norm, 0 to 1. Higher is worse.")
+
+
+class HotspotReport(BaseModel):
+    """Findings for `AnalysisKind.HOTSPOTS`."""
+
+    churn_window_days: int
+    churn_available: bool = Field(
+        description="False if commit history was not analysed, so no file has churn."
+    )
+    sampled_commits: int = Field(description="Commits the churn numbers are based on.")
+    partial: bool = Field(description="True if the churn numbers are a sample, not all commits.")
+    hotspots: list[Hotspot] = Field(description="Highest score first.")
