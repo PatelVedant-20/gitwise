@@ -16,3 +16,14 @@ os.environ["AUTH_SECRET"] = "test-secret-" + "0123456789abcdef" * 4
 os.environ["FERNET_KEY"] = Fernet.generate_key().decode()
 os.environ["GITHUB_TOKEN"] = ""
 os.environ["CORS_ORIGINS"] = "http://localhost:3000"
+# No test may reach a model provider, whatever keys the developer has in .env.
+for name in (
+    "GEMINI_API_KEY",
+    "GROQ_API_KEY",
+    "LLM_MODEL",
+    "LLM_FALLBACK",
+    "EMBED_MODEL",
+    "LANGFUSE_PUBLIC_KEY",
+    "LANGFUSE_SECRET_KEY",
+):
+    os.environ[name] = ""

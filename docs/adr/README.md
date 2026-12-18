@@ -13,5 +13,6 @@
 | [0009](0009-tree-sitter-grammars-bundled.md) | Pin tree-sitter-language-pack below 1.0 so grammars are bundled | Accepted |
 | [0010](0010-one-snapshot-per-repo.md) | Keep one indexed snapshot per repository | Accepted |
 | [0011](0011-analysis-data-sources.md) | Where each analysis gets its data, and what a re-run can redo | Accepted |
+| [0012](0012-resumable-embedding-and-repo-readiness.md) | Embedding is a resumable stage, and `ready` means browsable | Accepted |
 
 New ADRs copy the template in any existing file and take the next number.

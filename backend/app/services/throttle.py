@@ -111,7 +111,7 @@ class Throttle:
         self._sleep = sleep
         self._script = redis.register_script(_TAKE)
 
-    def _plan(self, provider: str, tokens: int) -> list[tuple[str, int, float, int]]:
+    def _plan(self, provider: str, tokens: int, requests: int) -> list[tuple[str, int, float, int]]:
         """(key, capacity, refill per ms, cost) for each enabled bucket of the provider."""
         limits = self._limits.get(provider)
         if limits is None:
@@ -121,7 +121,7 @@ class Throttle:
             capacity = getattr(limits, name)
             if capacity <= 0:
                 continue
-            cost = max(tokens, 0) if name == "tpm" else 1
+            cost = max(tokens, 0) if name == "tpm" else max(requests, 1)
             if cost == 0:
                 continue
             # A single call larger than the whole bucket would wait forever; cap it.
@@ -135,9 +135,9 @@ class Throttle:
             )
         return plan
 
-    async def try_acquire(self, provider: str, tokens: int = 0) -> float:
-        """Take one request and `tokens` tokens. Returns 0 on success, else seconds to wait."""
-        plan = self._plan(provider, tokens)
+    async def try_acquire(self, provider: str, tokens: int = 0, requests: int = 1) -> float:
+        """Take `requests` requests and `tokens` tokens. Returns 0, or seconds to wait."""
+        plan = self._plan(provider, tokens, requests)
         if not plan:
             return 0.0
         now = "" if self._clock is None else str(int(self._clock() * 1000))
@@ -147,14 +147,19 @@ class Throttle:
         ok, wait_ms = await self._script(keys=[key for key, *_ in plan], args=args)
         return 0.0 if int(ok) == 1 else int(wait_ms) / 1000
 
-    async def acquire(self, provider: str, tokens: int = 0, *, wait: float = 0.0) -> None:
+    async def acquire(
+        self, provider: str, tokens: int = 0, *, requests: int = 1, wait: float = 0.0
+    ) -> None:
         """Take from the provider's buckets, sleeping up to `wait` seconds in total.
+
+        `requests` is how many request-quota units the call uses: one for a chat call, one per
+        text for an embedding batch (Google may count each text of a batch as a request).
 
         Raises ThrottleError when the bucket would need longer than that.
         """
         waited = 0.0
         while True:
-            needed = await self.try_acquire(provider, tokens)
+            needed = await self.try_acquire(provider, tokens, requests)
             if needed <= 0:
                 return
             if waited + needed > wait:

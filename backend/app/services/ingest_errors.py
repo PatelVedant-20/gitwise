@@ -7,6 +7,20 @@ class RetryableError(Exception):
     """A temporary failure (a rate limit, a dropped connection). The task retries it."""
 
 
+class EmbeddingStageError(RetryableError):
+    """Embedding failed for a reason other than quota. The parsed index is untouched."""
+
+
+class QuotaPaused(Exception):
+    """The embedding quota is used up. Not a failure: the task comes back after `retry_after`."""
+
+    def __init__(self, retry_after: float, embedded: int, total: int) -> None:
+        super().__init__(f"embedding paused for {retry_after:.0f}s at {embedded}/{total}")
+        self.retry_after = retry_after
+        self.embedded = embedded
+        self.total = total
+
+
 class IngestError(Exception):
     """A failure with a message that is safe to show to the user."""
 
@@ -22,6 +36,12 @@ def describe_failure(exc: BaseException) -> tuple[str, str]:
         return exc.code, exc.message
     if isinstance(exc, AppError):  # Already written for users, for example GitHub errors.
         return exc.code, exc.message
+    if isinstance(exc, EmbeddingStageError):
+        return (
+            "embedding_failed",
+            "The code is indexed and can be browsed, but search could not be prepared. "
+            "Try importing it again later.",
+        )
     if isinstance(exc, RetryableError):
         return "temporarily_unavailable", "A service we depend on is busy. Please try again later."
     return "internal_error", "Indexing failed unexpectedly. Please try again."

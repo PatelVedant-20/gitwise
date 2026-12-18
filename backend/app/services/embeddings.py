@@ -136,7 +136,9 @@ class GeminiEmbeddingProvider:
         attempts = max(1, self._settings.embed_max_attempts)
         for attempt in range(1, attempts + 1):
             if self._throttle is not None:
-                await self._throttle.acquire(GEMINI_EMBED, tokens, wait=self._wait)
+                await self._throttle.acquire(
+                    GEMINI_EMBED, tokens, requests=len(texts), wait=self._wait
+                )
             try:
                 response = await self._embedder(
                     model=model,

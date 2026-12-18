@@ -65,6 +65,9 @@ class Settings(BaseSettings):
     # Tries per batch when the provider answers 429 or is briefly down, and the longest pause.
     embed_max_attempts: int = 4
     embed_backoff_cap_seconds: float = 30.0
+    # When the free quota runs out the job pauses and retries. This many pauses (at most
+    # 30 minutes each) are allowed before the job gives up: 96 is about two days.
+    embed_max_pauses: int = 96
     # Per provider limits, sized below the Google AI Studio and Groq free tiers. 0 = no limit.
     # Check them against the current quota pages before relying on them: they change.
     gemini_chat_rpm: int = 10

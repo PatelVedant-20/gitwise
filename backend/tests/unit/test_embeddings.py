@@ -54,10 +54,12 @@ def provider(
 class FakeThrottle:
     def __init__(self, refuse: bool = False) -> None:
         self.refuse = refuse
-        self.acquired: list[tuple[str, int, float]] = []
+        self.acquired: list[tuple[str, int, int, float]] = []
 
-    async def acquire(self, name: str, tokens: int = 0, *, wait: float = 0.0) -> None:
-        self.acquired.append((name, tokens, wait))
+    async def acquire(
+        self, name: str, tokens: int = 0, *, requests: int = 1, wait: float = 0.0
+    ) -> None:
+        self.acquired.append((name, tokens, requests, wait))
         if self.refuse:
             raise ThrottleError(name, 12.0)
 
@@ -230,7 +232,8 @@ async def test_the_bucket_is_checked_before_every_request_and_blocks_it() -> Non
     throttle = FakeThrottle()
     gemini = GeminiEmbeddingProvider(settings(), throttle, embedder=embedder, wait=2.5)  # type: ignore[arg-type]
     await gemini.embed_documents(["abcd" * 10, "efgh" * 10])  # 20 tokens
-    assert throttle.acquired == [("gemini-embed", 20, 2.5)]
+    # 20 tokens, and two requests: each text of a batch may count against the daily quota.
+    assert throttle.acquired == [("gemini-embed", 20, 2, 2.5)]
 
     blocked = GeminiEmbeddingProvider(
         settings(),
