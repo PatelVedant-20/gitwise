@@ -11,8 +11,10 @@ from pathlib import Path
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.analysis.complexity import measure_file
 from app.core.config import Settings
 from app.models import IngestionJob, JobStage, Repository, RepoStatus
+from app.services.complexity import run_complexity_report
 from app.services.download import repo_snapshot
 from app.services.filters import FilterStats, SourceText, iter_source_files
 from app.services.graph import ImportRef, extract_imports
@@ -120,6 +122,11 @@ async def process_job(
 
     # Housekeeping after success. A failure here must not turn a good index into a failed job.
     try:
+        await run_complexity_report(session, repo.id)
+    except Exception:
+        await session.rollback()
+        logger.warning("complexity report failed", extra={"job_id": job_id}, exc_info=True)
+    try:
         await prune_older_snapshots(session, repo)
     except Exception:
         await session.rollback()
@@ -135,7 +142,8 @@ async def _index_files(
     seen = 0
     for source in iter_source_files(root, stats):
         chunks, refs = _analyse(source)
-        await writer.add(source, language_for_path(source.path), chunks, refs)
+        complexity = measure_file(source.path, source.text).max_ccn
+        await writer.add(source, language_for_path(source.path), chunks, refs, complexity)
         seen += 1
         if seen % 25 == 0:
             fraction = min(seen / expected, 1.0)

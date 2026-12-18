@@ -10,6 +10,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.models import (
+    Analysis,
+    AnalysisKind,
     CodeChunk,
     DependencyEdge,
     FileNode,
@@ -18,6 +20,7 @@ from app.models import (
     Repository,
     RepoStatus,
 )
+from app.schemas.analysis import ComplexityReport
 from app.services.progress import JobEvent, channel
 from app.workers.tasks import ingest_repo
 from tests.integration.conftest import ZIP_URL
@@ -141,3 +144,32 @@ async def test_progress_events_for_the_sample_repo_are_ordered(
     assert {"downloading", "parsing", "embedding", "summarizing", "done"} <= {
         e.stage for e in events
     }
+
+
+@respx.mock
+async def test_complexity_is_measured_and_reported(
+    committed_job: int, session_factory: async_sessionmaker[AsyncSession], sample_zip: bytes
+) -> None:
+    respx.get(ZIP_URL).respond(content=sample_zip)
+    job, repo = await run_pipeline(session_factory, committed_job)
+
+    async with session_factory() as session:
+        nodes = {n.path: n for n in await session.scalars(select(FileNode)) if n.repo_id == repo.id}
+        row = await session.scalar(
+            select(Analysis).where(
+                Analysis.repo_id == repo.id, Analysis.kind == AnalysisKind.COMPLEXITY
+            )
+        )
+    assert nodes["app/service.py"].complexity == 23
+    assert nodes["app/utils.py"].complexity == 1
+    assert nodes["app/__init__.py"].complexity == 0  # Measured, no functions
+    assert nodes["README.md"].complexity is None  # Not a language we measure
+    assert nodes["web/api.ts"].complexity == 1
+
+    assert row is not None
+    report = ComplexityReport.model_validate(row.findings)
+    assert [(f.path, f.max_ccn, f.reasons) for f in report.flagged] == [
+        ("app/service.py", 23, ["complex_function"]),
+        ("app/tables.py", 1, ["large_file"]),
+    ]
+    assert report.files_total == len(INDEXED_FILES) and report.max_ccn == 23

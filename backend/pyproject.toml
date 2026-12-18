@@ -55,3 +55,8 @@ dev = [
 # Celery and Kombu ship no type information.
 module = ["celery", "celery.*", "kombu", "kombu.*"]
 ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# lizard ships no type information.
+module = ["lizard", "lizard.*"]
+ignore_missing_imports = true
