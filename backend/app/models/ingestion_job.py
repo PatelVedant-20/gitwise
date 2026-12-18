@@ -8,6 +8,7 @@ from sqlalchemy import (
     ForeignKey,
     Identity,
     Integer,
+    String,
     Text,
     func,
     text,
@@ -46,6 +47,8 @@ class IngestionJob(Base):
         server_default=JobStage.QUEUED.value,
     )
     progress: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    # Both are safe to show to users. The full exception goes to the logs, with the job id.
+    error_code: Mapped[str | None] = mapped_column(String(64))
     error: Mapped[str | None] = mapped_column(Text)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
