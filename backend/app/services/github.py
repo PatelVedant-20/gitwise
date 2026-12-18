@@ -1,14 +1,16 @@
 """GitHub REST client. One of the four modules allowed to make network calls.
 
-Phase 4 needs: repository metadata, the latest commit SHA, a file count and the zipball
-URL (built here, downloaded later by services/download.py). Listing commits for the
-history features is planned but not built yet.
+It provides repository metadata, the latest commit SHA, a file count, the zipball URL (built
+here, downloaded by services/download.py) and the commit history used by the analysis.
 """
 
+import json
 import logging
 import re
 import time
 from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
 from urllib.parse import quote
 
 import httpx
@@ -16,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from app.core.config import Settings
 from app.core.errors import AppError
+from app.services.http_cache import CachedResponse, HttpCache, cache_key
 
 logger = logging.getLogger("app.github")
 
@@ -66,6 +69,44 @@ class _TreePayload(BaseModel):
     truncated: bool = False
 
 
+class _Person(BaseModel):
+    name: str | None = None
+    date: datetime | None = None
+
+
+class _GitCommit(BaseModel):
+    author: _Person | None = None
+    committer: _Person | None = None
+
+
+class _User(BaseModel):
+    login: str | None = None
+
+
+class _Parent(BaseModel):
+    sha: str
+
+
+class _CommitItem(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    sha: str
+    commit: _GitCommit
+    author: _User | None = None  # null when the git email matches no GitHub account
+    parents: list[_Parent] = []
+
+
+class _ChangedFile(BaseModel):
+    filename: str
+    previous_filename: str | None = None
+
+
+class _CommitDetail(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    files: list[_ChangedFile] = []
+
+
 @dataclass(frozen=True)
 class RepoMetadata:
     owner: str  # canonical casing from GitHub
@@ -83,9 +124,28 @@ class RepoTree:
     truncated: bool
 
 
+@dataclass(frozen=True)
+class CommitSummary:
+    sha: str
+    author: str | None  # GitHub login, else the git author name
+    committed_at: datetime
+    is_merge: bool
+
+
+@dataclass(frozen=True)
+class CommitListing:
+    commits: list[CommitSummary]
+    # True if there may be more history: the page cap was reached or GitHub throttled us.
+    truncated: bool
+
+
+COMMITS_PER_PAGE = 100
+
+
 class GitHubClient:
-    def __init__(self, http: httpx.AsyncClient) -> None:
+    def __init__(self, http: httpx.AsyncClient, cache: HttpCache | None = None) -> None:
         self._http = http
+        self._cache = cache
 
     async def get_repo_metadata(self, owner: str, name: str) -> RepoMetadata:
         response = await self._get(f"/repos/{_seg(owner)}/{_seg(name)}")
@@ -124,10 +184,69 @@ class GitHubClient:
         files = sum(1 for entry in payload.tree if entry.type == "blob")
         return RepoTree(file_count=files, truncated=payload.truncated)
 
+    async def list_commits(
+        self, owner: str, name: str, sha: str, *, since: datetime, max_pages: int
+    ) -> CommitListing:
+        """Commits reachable from `sha` since a date, newest first, up to `max_pages` pages.
+
+        If GitHub rate limits us after the first page, the pages already read are returned
+        and the listing is marked truncated. A limit on the very first page is an error.
+        """
+        _check_sha(sha)
+        path = f"/repos/{_seg(owner)}/{_seg(name)}/commits"
+        commits: list[CommitSummary] = []
+        for page in range(1, max_pages + 1):
+            params = {
+                "sha": sha,
+                "since": since.isoformat(),
+                "per_page": str(COMMITS_PER_PAGE),
+                "page": str(page),
+            }
+            try:
+                payload = await self._get_json(path, params, empty_repo_ok=False)
+            except AppError as exc:
+                if page > 1 and exc.code == "github_rate_limited":
+                    return CommitListing(commits, truncated=True)
+                raise
+            items = self._parse_list(_CommitItem, payload)
+            commits.extend(_summary(item) for item in items)
+            if len(items) < COMMITS_PER_PAGE:
+                return CommitListing(commits, truncated=False)
+        return CommitListing(commits, truncated=True)
+
+    async def get_latest_commit_date(self, owner: str, name: str, sha: str) -> datetime | None:
+        """The date of the commit at `sha`: the repo's last activity, however long ago."""
+        _check_sha(sha)
+        payload = await self._get_json(
+            f"/repos/{_seg(owner)}/{_seg(name)}/commits",
+            {"sha": sha, "per_page": "1"},
+            empty_repo_ok=False,
+        )
+        items = self._parse_list(_CommitItem, payload)
+        return _summary(items[0]).committed_at if items else None
+
+    async def get_commit_files(self, owner: str, name: str, sha: str) -> list[str]:
+        """Paths changed by one commit (the new name for renames). GitHub returns at most 300."""
+        _check_sha(sha)
+        payload = await self._get_json(
+            f"/repos/{_seg(owner)}/{_seg(name)}/commits/{sha}", None, empty_repo_ok=False
+        )
+        detail = self._parse_obj(_CommitDetail, payload)
+        return [changed.filename for changed in detail.files]
+
     def zipball_url(self, owner: str, name: str, sha: str) -> str:
         """Build the archive URL for a pinned commit. Nothing is fetched here."""
         _check_sha(sha)
         return f"{API_BASE_URL}/repos/{_seg(owner)}/{_seg(name)}/zipball/{sha}"
+
+    async def _send(
+        self, path: str, headers: dict[str, str] | None, params: dict[str, str] | None
+    ) -> httpx.Response:
+        try:
+            return await self._http.get(path, headers=headers, params=params)
+        except httpx.HTTPError as exc:
+            logger.warning("github request failed", extra={"error": type(exc).__name__})
+            raise _unavailable() from None
 
     async def _get(
         self,
@@ -137,14 +256,35 @@ class GitHubClient:
         params: dict[str, str] | None = None,
         empty_repo_ok: bool = True,
     ) -> httpx.Response:
-        try:
-            response = await self._http.get(path, headers=headers, params=params)
-        except httpx.HTTPError as exc:
-            logger.warning("github request failed", extra={"error": type(exc).__name__})
-            raise _unavailable() from None
+        response = await self._send(path, headers, params)
         if response.is_success:
             return response
         raise _map_error(response, empty_repo_ok)
+
+    async def _get_json(
+        self, path: str, params: dict[str, str] | None, *, empty_repo_ok: bool
+    ) -> Any:
+        """GET and decode JSON, using a conditional request when we have seen it before.
+
+        GitHub answers an unchanged resource with 304 and no body, and a 304 is free
+        against the rate limit.
+        """
+        key = cache_key(path, params)
+        cached = await self._cache.get(key) if self._cache else None
+        headers = {"If-None-Match": cached.etag} if cached else None
+        response = await self._send(path, headers, params)
+        if response.status_code == 304 and cached is not None:
+            return json.loads(cached.body)
+        if not response.is_success:
+            raise _map_error(response, empty_repo_ok)
+        etag = response.headers.get("etag")
+        if self._cache and etag:
+            await self._cache.set(key, CachedResponse(etag=etag, body=response.text))
+        try:
+            return response.json()
+        except ValueError:
+            logger.error("unexpected github payload", extra={"path": path})
+            raise _unavailable() from None
 
     @staticmethod
     def _parse[T: BaseModel](model: type[T], response: httpx.Response) -> T:
@@ -153,6 +293,37 @@ class GitHubClient:
         except (ValueError, ValidationError):
             logger.error("unexpected github payload", extra={"model": model.__name__})
             raise _unavailable() from None
+
+    @staticmethod
+    def _parse_obj[T: BaseModel](model: type[T], payload: Any) -> T:
+        try:
+            return model.model_validate(payload)
+        except ValidationError:
+            logger.error("unexpected github payload", extra={"model": model.__name__})
+            raise _unavailable() from None
+
+    @staticmethod
+    def _parse_list[T: BaseModel](model: type[T], payload: Any) -> list[T]:
+        if not isinstance(payload, list):
+            logger.error("unexpected github payload", extra={"model": model.__name__})
+            raise _unavailable()
+        return [GitHubClient._parse_obj(model, item) for item in payload]
+
+
+def _summary(item: _CommitItem) -> CommitSummary:
+    person = item.commit.committer or item.commit.author
+    if person is None or person.date is None:
+        logger.error("commit without a date", extra={"sha": item.sha})
+        raise _unavailable()
+    author = (item.author.login if item.author else None) or (
+        item.commit.author.name if item.commit.author else None
+    )
+    return CommitSummary(
+        sha=item.sha,
+        author=author,
+        committed_at=person.date,
+        is_merge=len(item.parents) > 1,
+    )
 
 
 def _seg(value: str) -> str:
