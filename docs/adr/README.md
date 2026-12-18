@@ -8,5 +8,6 @@
 | [0004](0004-litellm-as-only-llm-entry-point.md) | Route every LLM call through services/llm.py using LiteLLM | Accepted |
 | [0005](0005-gemini-embeddings-at-768-dimensions.md) | Use gemini-embedding-001 at 768 dimensions | Accepted |
 | [0006](0006-monorepo-with-generated-client-types.md) | One monorepo with frontend types generated from OpenAPI | Accepted |
+| [0007](0007-session-jwt-claims.md) | Session JWT is a plain HS256 token with fixed claims | Accepted |
 
 New ADRs copy the template in any existing file and take the next number.
