@@ -52,6 +52,9 @@ def configure_logging(level: str = "INFO") -> None:
     root.setLevel(level)
     # Uvicorn's own access log would duplicate ours.
     logging.getLogger("uvicorn.access").disabled = True
+    # httpx logs every request URL at INFO. Keep our own logs the only per-request line.
+    for noisy in ("httpx", "httpcore"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
 
 
 class RequestIdMiddleware:

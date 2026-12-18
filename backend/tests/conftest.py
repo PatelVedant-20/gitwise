@@ -164,3 +164,17 @@ async def client(app: FastAPI) -> AsyncIterator[AsyncClient]:
     transport = ASGITransport(app=app, raise_app_exceptions=False)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         yield client
+
+
+@pytest.fixture
+def enqueued(app: FastAPI) -> list[int]:
+    """Replaces the Celery publisher; collects the job ids that would have been queued."""
+    from app.api.deps import get_enqueue_ingest
+
+    job_ids: list[int] = []
+
+    async def record(job_id: int) -> None:
+        job_ids.append(job_id)
+
+    app.dependency_overrides[get_enqueue_ingest] = lambda: record
+    return job_ids

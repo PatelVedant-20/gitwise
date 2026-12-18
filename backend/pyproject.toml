@@ -6,6 +6,7 @@ requires-python = ">=3.12"
 dependencies = [
     "alembic>=1.20.1",
     "asyncpg>=0.32.0",
+    "celery[redis]>=5.7.0",
     "cryptography>=51.0.1",
     "fastapi>=0.168.1",
     "httpx>=0.29.0",
@@ -44,3 +45,8 @@ dev = [
     "respx>=0.23.1",
     "ruff>=0.17.7",
 ]
+
+[[tool.mypy.overrides]]
+# Celery and Kombu ship no type information.
+module = ["celery", "celery.*", "kombu", "kombu.*"]
+ignore_missing_imports = true
