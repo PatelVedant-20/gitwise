@@ -60,6 +60,11 @@ class Settings(BaseSettings):
     embed_model: str = ""
     llm_timeout_seconds: float = 60.0
     llm_max_output_tokens: int = 1024
+    # Texts per embedding request (the Gemini batch endpoint accepts up to 100).
+    embed_batch_size: int = 50
+    # Tries per batch when the provider answers 429 or is briefly down, and the longest pause.
+    embed_max_attempts: int = 4
+    embed_backoff_cap_seconds: float = 30.0
     # Per provider limits, sized below the Google AI Studio and Groq free tiers. 0 = no limit.
     # Check them against the current quota pages before relying on them: they change.
     gemini_chat_rpm: int = 10

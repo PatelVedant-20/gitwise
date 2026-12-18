@@ -17,6 +17,8 @@ from app.db.base import Base
 
 # The 'simple' config only lowercases and splits. 'english' would also stem and
 # drop stop words, which mangles identifiers like getUserById.
+# Fixed in the schema and treated as permanent: see ADR-0005.
+EMBEDDING_DIM = 768
 TSV_EXPRESSION = "to_tsvector('simple', coalesce(symbol,'') || ' ' || path || ' ' || content)"
 
 
@@ -52,6 +54,6 @@ class CodeChunk(Base):
     # or window (a fixed block of lines in a file we do not parse)
     kind: Mapped[str] = mapped_column(String(32))
     content: Mapped[str] = mapped_column(Text)
-    # Filled in Phase 6. 768 dimensions: see ADR-0005.
-    embedding: Mapped[list[float] | None] = mapped_column(Vector(768))
+    # Filled in by the embedding stage; NULL until then. See ADR-0005.
+    embedding: Mapped[list[float] | None] = mapped_column(Vector(EMBEDDING_DIM))
     tsv: Mapped[str] = mapped_column(TSVECTOR, Computed(TSV_EXPRESSION, persisted=True))
