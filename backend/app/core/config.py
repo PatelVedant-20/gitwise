@@ -35,6 +35,12 @@ class Settings(BaseSettings):
     # Larger than MAX_REPO_SIZE_MB because GitHub reports the compressed git size.
     max_extracted_mb: int = 200
 
+    # History analysis reads each commit's changed files, one request per commit.
+    # This caps how many of the most recent commits are read (the weekly counts need none).
+    commit_detail_limit: int = 100
+    # Pages of 100 commits listed for the history window.
+    commit_history_pages: int = 5
+
     # Imports per user per UTC day.
     daily_import_quota: int = 10
     # Requests per user per minute.
