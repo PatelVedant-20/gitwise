@@ -1,0 +1,7 @@
+[project]
+name = "sample-shop"
+version = "0.1.0"
+dependencies = [
+    "django>=2.2",
+    "pydantic==2.5.0",
+]
