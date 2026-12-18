@@ -24,10 +24,12 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from alembic import command
+from app.core.config import get_settings
 from app.db.seed import fake_embedding
 from app.db.session import get_db
 from app.main import create_app
 from app.models import FileNode, Repository, User
+from app.services.github import GitHubClient, build_http_client
 
 TEST_DATABASE_URL = os.getenv(
     "TEST_DATABASE_URL", "postgresql+asyncpg://gitwise:gitwise@localhost:5433/gitwise_test"
@@ -146,6 +148,8 @@ async def app(db_session: AsyncSession, redis_client: aioredis.Redis) -> FastAPI
     app = create_app()
     # ASGITransport does not run the lifespan, so attach the client by hand.
     app.state.redis = redis_client
+    # Real client; respx intercepts its requests. No test reaches the network.
+    app.state.github = GitHubClient(build_http_client(get_settings()))
 
     async def override_get_db() -> AsyncIterator[AsyncSession]:
         yield db_session

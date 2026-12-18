@@ -10,6 +10,7 @@ from app.core.config import get_settings
 from app.core.errors import register_error_handlers
 from app.core.logging import REQUEST_ID_HEADER, RequestIdMiddleware, configure_logging
 from app.db.session import engine
+from app.services.github import GitHubClient, build_http_client
 
 
 @asynccontextmanager
@@ -17,9 +18,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     # One shared client for the process. It pools connections and is safe to share.
     app.state.redis = aioredis.from_url(settings.redis_url, decode_responses=True)
+    github_http = build_http_client(settings)
+    app.state.github = GitHubClient(github_http)
     try:
         yield
     finally:
+        await github_http.aclose()
         await app.state.redis.aclose()
         await engine.dispose()
 
