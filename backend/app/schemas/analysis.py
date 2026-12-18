@@ -89,3 +89,45 @@ class HotspotReport(BaseModel):
     sampled_commits: int = Field(description="Commits the churn numbers are based on.")
     partial: bool = Field(description="True if the churn numbers are a sample, not all commits.")
     hotspots: list[Hotspot] = Field(description="Highest score first.")
+
+
+class DependencyStatus(BaseModel):
+    name: str
+    ecosystem: Literal["npm", "pypi"]
+    manifest: str = Field(description="Path of the file that declares it.")
+    spec: str = Field(description="The version requirement as written, for example ^17.0.2.")
+    declared: str | None = Field(description="The version the requirement pins to, if it pins one.")
+    latest: str | None = Field(description="Latest version in the registry, if it was reachable.")
+    status: Literal["ok", "outdated", "unpinned", "unknown"] = Field(
+        description=(
+            "outdated: two or more major versions behind. unpinned: the requirement allows "
+            "the latest version. unknown: the registry could not be reached or has no such package."
+        )
+    )
+    majors_behind: int | None
+
+
+class UntestedFolder(BaseModel):
+    folder: str = Field(description='Folder path, or "(root)".')
+    source_files: int
+    loc: int
+
+
+class SecretFinding(BaseModel):
+    """Where a secret-looking string is. The value itself is never stored or logged."""
+
+    path: str
+    line: int = Field(description="1-based.")
+    type: str = Field(description="For example aws_access_key or generic_secret.")
+
+
+class RiskReport(BaseModel):
+    """Findings for `AnalysisKind.RISK`: outdated dependencies, untested code and secrets."""
+
+    dependencies: list[DependencyStatus] = Field(description="Outdated first; capped.")
+    dependencies_total: int
+    outdated_total: int
+    untested_folders: list[UntestedFolder] = Field(description="Largest first; capped.")
+    untested_total: int
+    secrets: list[SecretFinding] = Field(description="Capped; see `secrets_total`.")
+    secrets_total: int

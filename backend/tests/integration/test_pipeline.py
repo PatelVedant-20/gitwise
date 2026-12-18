@@ -1,6 +1,8 @@
 """The whole ingest task on the sample repository: real Postgres and Redis, mocked GitHub."""
 
 import asyncio
+import json
+import logging
 from pathlib import Path
 
 import pytest
@@ -9,6 +11,7 @@ import respx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.analysis.registry import NPM_URL, PYPI_URL
 from app.models import (
     Analysis,
     AnalysisKind,
@@ -20,11 +23,18 @@ from app.models import (
     Repository,
     RepoStatus,
 )
-from app.schemas.analysis import ComplexityReport
+from app.schemas.analysis import ComplexityReport, RiskReport
 from app.services.progress import JobEvent, channel
 from app.workers.tasks import ingest_repo
 from tests.integration.conftest import ZIP_URL
-from tests.sample_repo import INDEXED_FILES, build_sample_repo, zip_sample_repo
+from tests.sample_repo import (
+    FAKE_AWS_KEY,
+    FAKE_GITHUB_TOKEN,
+    FAKE_PASSWORD,
+    INDEXED_FILES,
+    build_sample_repo,
+    zip_sample_repo,
+)
 
 
 @pytest.fixture
@@ -173,3 +183,57 @@ async def test_complexity_is_measured_and_reported(
         ("app/tables.py", 1, ["large_file"]),
     ]
     assert report.files_total == len(INDEXED_FILES) and report.max_ccn == 23
+
+
+NPM_LATEST = {
+    "axios": "1.7.9",
+    "express": "5.1.0",
+    "lodash": "4.17.21",
+    "react": "19.1.0",
+    "typescript": "5.7.2",
+}
+PYPI_LATEST = {"flask": "3.1.0", "requests": "2.32.3", "pydantic": "2.10.0"}
+
+
+@respx.mock
+async def test_risk_report_for_the_sample_repo(
+    committed_job: int,
+    session_factory: async_sessionmaker[AsyncSession],
+    sample_zip: bytes,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    respx.get(ZIP_URL).respond(content=sample_zip)
+    for name, version in NPM_LATEST.items():
+        respx.get(f"{NPM_URL}/{name}/latest").respond(json={"version": version})
+    for name, version in PYPI_LATEST.items():
+        respx.get(f"{PYPI_URL}/{name}/json").respond(json={"info": {"version": version}})
+    job, repo = await run_pipeline(session_factory, committed_job)
+    assert job.stage == JobStage.DONE
+
+    async with session_factory() as session:
+        row = await session.scalar(
+            select(Analysis).where(Analysis.repo_id == repo.id, Analysis.kind == AnalysisKind.RISK)
+        )
+    assert row is not None
+    report = RiskReport.model_validate(row.findings)
+
+    assert [d.name for d in report.dependencies if d.status == "outdated"] == [
+        "express",
+        "flask",
+        "react",
+    ]
+    assert report.outdated_total == 3 and report.dependencies_total == 10
+    assert [(f.folder, f.source_files, f.loc) for f in report.untested_folders] == [
+        ("web", 6, 48),
+        ("web/components", 1, 7),
+    ]
+    assert [(s.path, s.line, s.type) for s in report.secrets] == [
+        ("app/settings_dev.py", 3, "aws_access_key"),
+        ("app/settings_dev.py", 4, "github_token"),
+        ("app/settings_dev.py", 6, "generic_secret"),
+    ]
+    # Locations only: the values are in neither the stored findings nor the logs.
+    stored = json.dumps(row.findings)
+    for value in (FAKE_AWS_KEY, FAKE_GITHUB_TOKEN, FAKE_PASSWORD):
+        assert value not in stored and value not in caplog.text
