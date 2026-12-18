@@ -25,7 +25,7 @@ dependencies = [
 line-length = 100
 # Alembic generates these files from its own template, which does not follow our
 # lint or format rules. Exclude only the revisions; env.py is still checked.
-extend-exclude = ["alembic/versions"]
+extend-exclude = ["alembic/versions", "tests/fixtures"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
@@ -35,6 +35,8 @@ strict = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# The sample repo holds files that look like tests. They are data, never collected.
+norecursedirs = ["fixtures"]
 asyncio_mode = "auto"
 # Run all async fixtures and tests on one event loop.
 asyncio_default_fixture_loop_scope = "session"

@@ -8,7 +8,7 @@ import asyncio
 import io
 import logging
 import zipfile
-from collections.abc import AsyncIterator, Callable
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -16,11 +16,9 @@ import httpx
 import pytest
 import redis.asyncio as aioredis
 import respx
-from sqlalchemy import delete, func, select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-from sqlalchemy.pool import NullPool
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.core.config import get_settings
 from app.models import (
     CodeChunk,
     DependencyEdge,
@@ -29,7 +27,6 @@ from app.models import (
     JobStage,
     Repository,
     RepoStatus,
-    User,
     UserRepo,
 )
 from app.services import ingestion
@@ -37,9 +34,7 @@ from app.services.ingestion import RetryableError
 from app.services.progress import JobEvent, channel
 from app.workers.celery_app import ANALYSIS_QUEUE, INGEST_QUEUE, celery_app
 from app.workers.tasks import MAX_RETRIES, backoff_seconds, ingest_repo
-
-SHA = "c" * 40
-ZIP_URL = f"https://api.github.com/repos/o/n/zipball/{SHA}"
+from tests.integration.conftest import ZIP_URL
 
 PROJECT = {
     "o-n-ccc/app/__init__.py": "",
@@ -62,41 +57,6 @@ def zip_bytes(entries: dict[str, str]) -> bytes:
         for name, text in entries.items():
             archive.writestr(name, text.encode("latin-1", errors="replace"))
     return buffer.getvalue()
-
-
-@pytest.fixture
-async def session_factory(
-    test_database_url: str,
-) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
-    engine = create_async_engine(get_settings().database_url, poolclass=NullPool)
-    yield async_sessionmaker(engine, expire_on_commit=False)
-    await engine.dispose()
-
-
-@pytest.fixture
-async def committed_job(
-    session_factory: async_sessionmaker[AsyncSession],
-) -> AsyncIterator[int]:
-    async with session_factory() as session:
-        user = User(github_id=990001, login="worker-test")
-        session.add(user)
-        await session.flush()
-        repo = Repository(
-            user_id=user.id, owner="o", name="n", default_branch="main", commit_sha=SHA
-        )
-        session.add(repo)
-        await session.flush()
-        session.add(UserRepo(user_id=user.id, repo_id=repo.id))
-        job = IngestionJob(repo_id=repo.id)
-        session.add(job)
-        await session.commit()
-        job_id, user_id, repo_id = job.id, user.id, repo.id
-    yield job_id
-    async with session_factory() as session:
-        # Deleting the repository cascades to its job, files, chunks and edges.
-        await session.execute(delete(Repository).where(Repository.id == repo_id))
-        await session.execute(delete(User).where(User.id == user_id))
-        await session.commit()
 
 
 async def read_state(
@@ -150,25 +110,6 @@ async def collect_events(pubsub: aioredis.client.PubSub) -> list[JobEvent]:
     return events
 
 
-@pytest.fixture
-def temp_dirs(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
-    """Records every temp folder the download service creates."""
-    import tempfile
-
-    import app.services.download as download
-
-    created: list[Path] = []
-    real = tempfile.mkdtemp
-
-    def spy(*args: Any, **kwargs: Any) -> str:
-        path: str = real(*args, **kwargs)
-        created.append(Path(path))
-        return path
-
-    monkeypatch.setattr(download.tempfile, "mkdtemp", spy)
-    return created
-
-
 # ---- the pipeline ----------------------------------------------------------------------
 
 
@@ -206,7 +147,7 @@ async def test_task_indexes_the_repository(
 
     found = await counts(session_factory, repo.id)
     assert found["chunks"] >= 8
-    assert found["edges"] >= 5  # a<->b, a->requests, index->x, ...
+    assert found["edges"] == 4  # a->b, b->a, a->requests, index.ts->x.ts
     assert all(not path.exists() for path in temp_dirs) and len(temp_dirs) == 1
 
 
