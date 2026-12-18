@@ -131,6 +131,7 @@ EXPECTED_OPERATIONS = {
     ("get", "/api/v1/repos"),
     ("get", "/api/v1/repos/{repo_id}"),
     ("get", "/api/v1/jobs/{job_id}"),
+    ("get", "/api/v1/jobs/{job_id}/events"),
 }
 
 
@@ -153,7 +154,10 @@ def test_openapi_responses_are_all_typed(schema: dict[str, dict[str, dict[str, o
             for status, response in responses.items():
                 content = response.get("content", {})
                 assert content, f"{method} {path} {status} has no typed body"
-                body_schema = content["application/json"]["schema"]  # type: ignore[index]
+                media_type = (
+                    "text/event-stream" if "text/event-stream" in content else "application/json"
+                )
+                body_schema = content[media_type]["schema"]  # type: ignore[index]
                 assert body_schema, f"{method} {path} {status} has an empty schema"
                 if status.startswith(("4", "5")):
                     assert body_schema["$ref"].endswith("/ErrorResponse"), (  # type: ignore[index]

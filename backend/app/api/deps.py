@@ -9,14 +9,23 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
 from app.core.security import unauthorized, verify_session_token
-from app.db.session import get_db
+from app.db.session import async_session_factory, get_db
 from app.models import User
 from app.services.github import GitHubClient
+from app.services.job_events import SessionMaker
 from app.services.users import get_or_create_user
 from app.workers.queue import EnqueueIngest, enqueue_ingest
 
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 DbSession = Annotated[AsyncSession, Depends(get_db)]
+
+
+def get_session_maker() -> SessionMaker:
+    """For long-lived responses (SSE): short sessions, never one held for the whole stream."""
+    return async_session_factory
+
+
+SessionMakerDep = Annotated[SessionMaker, Depends(get_session_maker)]
 
 
 async def get_redis(request: Request) -> Redis:

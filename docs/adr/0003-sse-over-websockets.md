@@ -17,3 +17,4 @@ Use Server-Sent Events. Job progress uses `GET /api/v1/jobs/{id}/events` with `E
 - Native `EventSource` cannot send POST or headers, so chat uses a custom `fetch` reader.
 - Reconnect and heartbeat handling are our responsibility.
 - Idle-connection limits on the free hosts are not verified; heartbeats are the mitigation.
+- **Amended 2026-12-18:** the API accepts the session JWT only in the `Authorization` header (ADR-0007), and native `EventSource` cannot send headers. So job progress, like chat, is read with a fetch-based reader (for example `@microsoft/fetch-event-source`), not `EventSource`. A token in the query string is rejected because it would end up in logs.
