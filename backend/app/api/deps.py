@@ -3,11 +3,15 @@
 from typing import Annotated
 
 from fastapi import Depends, Request
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
+from app.core.security import unauthorized, verify_session_token
 from app.db.session import get_db
+from app.models import User
+from app.services.users import get_or_create_user
 
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 DbSession = Annotated[AsyncSession, Depends(get_db)]
@@ -20,3 +24,21 @@ async def get_redis(request: Request) -> Redis:
 
 
 RedisDep = Annotated[Redis, Depends(get_redis)]
+
+
+# auto_error=False so a missing header gets our error body instead of FastAPI's default.
+_bearer = HTTPBearer(auto_error=False, description="Session JWT issued by NextAuth")
+
+
+async def current_user(
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
+    session: DbSession,
+    settings: SettingsDep,
+) -> User:
+    if credentials is None:
+        raise unauthorized()
+    claims = verify_session_token(credentials.credentials, settings)
+    return await get_or_create_user(session, claims)
+
+
+CurrentUser = Annotated[User, Depends(current_user)]
