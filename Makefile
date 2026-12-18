@@ -1,4 +1,7 @@
-.PHONY: dev api web lint test migrate seed
+.PHONY: dev api worker web lint test migrate seed
+
+# Windows has no prefork pool: run `make worker WORKER_POOL=solo` there.
+WORKER_POOL ?= prefork
 
 dev:
 	docker compose up -d --wait
@@ -6,6 +9,9 @@ dev:
 
 api:
 	cd backend && uv run uvicorn app.main:create_app --factory --reload
+
+worker:
+	cd backend && uv run celery -A app.workers.celery_app worker -Q ingest,analysis -l info --pool=$(WORKER_POOL)
 
 web:
 	cd frontend && pnpm dev

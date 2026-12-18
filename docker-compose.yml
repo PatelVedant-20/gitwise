@@ -28,6 +28,51 @@ services:
       timeout: 3s
       retries: 10
 
+  # The app services only start with `docker compose --profile app up`, so a plain
+  # `docker compose up -d` (used by `make dev` and the tests) stays db + redis.
+  migrate:
+    profiles: ["app"]
+    build: ./backend
+    command: ["alembic", "upgrade", "head"]
+    environment: &app-env
+      DATABASE_URL: postgresql+asyncpg://gitwise:gitwise@db:5432/gitwise
+      REDIS_URL: redis://redis:6379/0
+    env_file:
+      - path: .env
+        required: false
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    profiles: ["app"]
+    build: ./backend
+    ports:
+      - "8000:8000"
+    environment: *app-env
+    env_file:
+      - path: .env
+        required: false
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  worker:
+    profiles: ["app"]
+    build: ./backend
+    command: ["celery", "-A", "app.workers.celery_app", "worker", "-Q", "ingest,analysis", "-l", "info"]
+    environment: *app-env
+    env_file:
+      - path: .env
+        required: false
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
 volumes:
   pgdata:
   redisdata:
