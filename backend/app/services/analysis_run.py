@@ -2,7 +2,7 @@
 
 A run recomputes everything that does not need the repository's files: commit insights,
 hotspots, the complexity report and the dependency check (see ADR-0011), and writes the
-repository overview if it is missing. Each step is
+repository overview and architecture labels if they are missing. Each step is
 independent, so a GitHub outage still leaves the other three refreshed.
 
 Two Redis keys per repository. `analysis:lock` is set with NX while a run is queued or
@@ -24,6 +24,7 @@ from app.core.errors import AppError
 from app.models import Repository, RepoStatus, User
 from app.schemas.views import RunState
 from app.services import repos as repos_service
+from app.services.architecture import generate_architecture, needs_architecture
 from app.services.complexity import run_complexity_report
 from app.services.github import GitHubClient
 from app.services.history import run_commit_insights
@@ -163,12 +164,19 @@ async def run_analysis(
             ref = RepoRef(repo.owner, repo.name, repo.commit_sha)
             await generate_summary(session, repo_id, ref, llm, settings)
 
+    async def architecture() -> None:
+        # Only fills a gap, or replaces plain labels when a model is available to do better.
+        if llm is not None and await needs_architecture(session, repo_id):
+            ref = RepoRef(repo.owner, repo.name, repo.commit_sha)
+            await generate_architecture(session, repo_id, ref, llm)
+
     steps: dict[str, Callable[[], Awaitable[object]]] = {
         "commit_insights": history,
         "hotspots": lambda: run_hotspots(session, repo_id),
         "complexity": lambda: run_complexity_report(session, repo_id),
         "risk": lambda: refresh_risk_report(session, repo_id, registry),
         "summary": summary,
+        "architecture": architecture,
     }
     errors: list[str] = []
     for name, step in steps.items():

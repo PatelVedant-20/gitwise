@@ -89,3 +89,43 @@ class FakeCompleter:
     @property
     def models_called(self) -> list[str]:
         return [call["model"] for call in self.calls]
+
+
+class ScriptedCompleter:
+    """Returns the next item of a script on each call: a response object or an exception."""
+
+    def __init__(self, *script: Any) -> None:
+        self.script = list(script)
+        self.calls: list[dict[str, Any]] = []
+
+    async def __call__(self, **kwargs: Any) -> Any:
+        self.calls.append(kwargs)
+        item = self.script.pop(0) if len(self.script) > 1 else self.script[0]
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+
+class RepoCompleter:
+    """A stand-in for a model that handles both repository prompts.
+
+    The architecture prompt (asked for JSON) gets a label for every group id found in the
+    prompt; anything else gets `prose`.
+    """
+
+    def __init__(self, prose: str = "A small shop with a Python service and a web client.") -> None:
+        self.prose = prose
+        self.calls: list[dict[str, Any]] = []
+
+    async def __call__(self, **kwargs: Any) -> Any:
+        import json
+        import re
+
+        self.calls.append(kwargs)
+        if kwargs.get("response_format"):
+            ids = re.findall(r'"id":"(folder:[^"]*)"', kwargs["messages"][1]["content"])
+            groups = [
+                {"id": i, "label": f"Label {i[7:]}", "description": f"About {i[7:]}."} for i in ids
+            ]
+            return response(json.dumps({"groups": groups}))
+        return response(self.prose)

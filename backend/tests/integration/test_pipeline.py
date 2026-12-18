@@ -358,3 +358,64 @@ async def test_running_the_job_again_leaves_one_summary_row(
             select(func.count()).select_from(RepoSummary).where(RepoSummary.repo_id == repo.id)
         )
     assert count == 1
+
+
+@respx.mock
+async def test_the_pipeline_stores_model_labelled_architecture_next_to_the_summary(
+    committed_job: int,
+    session_factory: async_sessionmaker[AsyncSession],
+    sample_zip: bytes,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.core.config import get_settings
+    from app.schemas.architecture import Architecture
+    from app.services.llm import LLMClient
+    from app.workers import tasks
+    from tests.fake_llm import RepoCompleter
+
+    completer = RepoCompleter(SUMMARY_TEXT)
+    settings = get_settings().model_copy(update={"llm_model": "gemini/fake", "llm_fallback": ""})
+    monkeypatch.setattr(
+        tasks, "_llm", lambda redis: LLMClient(settings=settings, completer=completer)
+    )
+    respx.get(ZIP_URL).respond(content=sample_zip)
+    job, repo = await run_pipeline(session_factory, committed_job)
+    assert job.stage == JobStage.DONE
+    row = await summary_of(session_factory, repo.id)
+    assert row.summary == SUMMARY_TEXT and row.architecture is not None
+    architecture = Architecture.model_validate(row.architecture)
+    assert architecture.source == "model" and architecture.groups
+    assert all(g.label == f"Label {g.path}" for g in architecture.groups)
+
+
+@respx.mock
+async def test_without_a_model_the_pipeline_stores_plain_architecture(
+    committed_job: int, session_factory: async_sessionmaker[AsyncSession], sample_zip: bytes
+) -> None:
+    from app.schemas.architecture import Architecture
+
+    respx.get(ZIP_URL).respond(content=sample_zip)
+    job, repo = await run_pipeline(session_factory, committed_job)
+    assert job.stage == JobStage.DONE
+    row = await summary_of(session_factory, repo.id)
+    architecture = Architecture.model_validate(row.architecture)
+    assert architecture.source == "deterministic" and architecture.groups
+    assert row.summary == ""  # The overview stays missing; the diagram does not
+
+
+@respx.mock
+async def test_a_model_that_only_writes_prose_still_gives_a_plain_diagram(
+    committed_job: int,
+    session_factory: async_sessionmaker[AsyncSession],
+    sample_zip: bytes,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tests.fake_llm import response
+
+    fake_model(monkeypatch, response(SUMMARY_TEXT))  # Same prose for every prompt
+    respx.get(ZIP_URL).respond(content=sample_zip)
+    job, repo = await run_pipeline(session_factory, committed_job)
+    assert job.stage == JobStage.DONE
+    row = await summary_of(session_factory, repo.id)
+    assert row.summary == SUMMARY_TEXT
+    assert row.architecture is not None and row.architecture["source"] == "deterministic"
