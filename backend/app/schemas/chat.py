@@ -39,6 +39,13 @@ class DoneEvent(BaseModel):
 
     session_id: int
     message_id: int
+    content: str = Field(
+        description=(
+            "The saved answer. It equals the streamed text except that citations were "
+            "checked: valid ones are written as [path:Lstart-Lend] and invalid ones removed. "
+            "Replace the streamed text with this."
+        )
+    )
     model: str
     tokens_in: int
     tokens_out: int
