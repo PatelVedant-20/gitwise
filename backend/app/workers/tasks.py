@@ -3,10 +3,16 @@
 import asyncio
 import logging
 import random
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any
 
+import redis.asyncio as aioredis
+
+from app.core.config import get_settings
 from app.services import ingestion
 from app.services.ingestion import RetryableError
+from app.services.progress import JobEvent, publish_event
 from app.workers.celery_app import celery_app
 from app.workers.db import task_session
 
@@ -23,14 +29,28 @@ def backoff_seconds(retries: int) -> int:
     return int(delay * random.uniform(0.75, 1.25))
 
 
+@asynccontextmanager
+async def _publisher(job_id: int) -> AsyncIterator[ingestion.Publish]:
+    """Progress events go to Redis. The client lives only as long as this task run."""
+    redis = aioredis.from_url(get_settings().redis_url, decode_responses=True)
+
+    async def publish(event: JobEvent) -> None:
+        await publish_event(redis, job_id, event)
+
+    try:
+        yield publish
+    finally:
+        await redis.aclose()
+
+
 async def _process(job_id: int) -> None:
-    async with task_session() as session:
-        await ingestion.process_job(session, job_id)
+    async with task_session() as session, _publisher(job_id) as publish:
+        await ingestion.process_job(session, job_id, get_settings(), publish)
 
 
 async def _fail(job_id: int, exc: BaseException) -> None:
-    async with task_session() as session:
-        await ingestion.fail_job(session, job_id, exc)
+    async with task_session() as session, _publisher(job_id) as publish:
+        await ingestion.fail_job(session, job_id, exc, publish)
 
 
 # Celery ships no types, so mypy sees its decorators as untyped.
