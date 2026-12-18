@@ -37,3 +37,45 @@ def test_migrations_round_trip() -> None:
         assert run_sync(table_names(url)) == tables
     finally:
         run_sync(admin_execute(f'DROP DATABASE "{name}" WITH (FORCE)'))
+
+
+def test_user_repos_migration_backfills_existing_owners() -> None:
+    name = f"gitwise_scratch_{uuid.uuid4().hex[:8]}"
+    url = make_url(TEST_DATABASE_URL).set(database=name).render_as_string(hide_password=False)
+    run_sync(admin_execute(f'CREATE DATABASE "{name}"'))
+    try:
+        migrate(url, command.upgrade, "2d4dd1fc5227")
+        run_sync(
+            execute_sql(
+                url,
+                "INSERT INTO users (github_id, login) VALUES (1, 'a'), (2, 'b');"
+                "INSERT INTO repositories (user_id, owner, name, default_branch, commit_sha) "
+                "SELECT id, 'o', 'n' || id, 'main', repeat('a', 40) FROM users WHERE github_id = 1;"
+                "INSERT INTO repositories (user_id, owner, name, default_branch, commit_sha) "
+                "VALUES (NULL, 'o', 'orphan', 'main', repeat('b', 40));",
+            )
+        )
+        migrate(url, command.upgrade, "head")
+        links = run_sync(fetch_scalar(url, "SELECT count(*) FROM user_repos"))
+        assert links == 1  # The ownerless repo gets no link.
+
+        migrate(url, command.downgrade, "2d4dd1fc5227")
+        assert run_sync(fetch_scalar(url, "SELECT count(*) FROM repositories")) == 2
+    finally:
+        run_sync(admin_execute(f'DROP DATABASE "{name}" WITH (FORCE)'))
+
+
+async def execute_sql(url: str, statements: str) -> None:
+    engine = create_async_engine(url, poolclass=NullPool)
+    async with engine.begin() as connection:
+        for statement in filter(None, (part.strip() for part in statements.split(";"))):
+            await connection.execute(text(statement))
+    await engine.dispose()
+
+
+async def fetch_scalar(url: str, query: str) -> int:
+    engine = create_async_engine(url, poolclass=NullPool)
+    async with engine.connect() as connection:
+        value = (await connection.execute(text(query))).scalar_one()
+    await engine.dispose()
+    return int(value)

@@ -24,6 +24,7 @@ from app.models import (
     RepoStatus,
     RepoSummary,
     User,
+    UserRepo,
 )
 
 EMBEDDING_DIM = 768
@@ -97,6 +98,8 @@ async def seed(session: AsyncSession) -> dict[str, int]:
         file_count=len(SEED_FILES),
     )
     session.add(repo)
+    await session.flush()
+    session.add(UserRepo(user_id=user.id, repo_id=repo.id))
     await session.flush()
 
     files = {

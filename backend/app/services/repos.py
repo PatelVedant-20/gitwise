@@ -7,13 +7,14 @@ file count), writes two rows and publishes one task.
 import logging
 from dataclasses import dataclass
 
-from sqlalchemy import ColumnElement, func, or_, select
+from sqlalchemy import ColumnElement, exists, func, or_, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.core.errors import AppError
-from app.models import IngestionJob, JobStage, Repository, RepoStatus, User
+from app.models import IngestionJob, JobStage, Repository, RepoStatus, User, UserRepo
 from app.schemas.repo import RepoCreate
 from app.services.github import GitHubClient
 from app.workers.queue import EnqueueIngest
@@ -78,6 +79,7 @@ async def import_repo(
                 await session.flush()
                 job = IngestionJob(repo_id=repo.id, stage=JobStage.QUEUED, progress=0)
                 session.add(job)
+                await _link(session, user, repo.id)
                 await session.flush()
         except IntegrityError:
             existing = await _find(session, meta.owner, meta.name, sha)
@@ -105,6 +107,15 @@ async def _find(
     return repo, job
 
 
+async def _link(session: AsyncSession, user: User, repo_id: int) -> None:
+    """Make the repo appear in the user's list. Safe to repeat."""
+    await session.execute(
+        insert(UserRepo)
+        .values(user_id=user.id, repo_id=repo_id)
+        .on_conflict_do_nothing(index_elements=[UserRepo.user_id, UserRepo.repo_id])
+    )
+
+
 async def _reuse(
     session: AsyncSession,
     enqueue: EnqueueIngest,
@@ -112,28 +123,24 @@ async def _reuse(
     repo: Repository,
     job: IngestionJob | None,
 ) -> ImportResult:
-    """The (owner, name, sha) row exists already. Decide what to do with it."""
+    """The (owner, name, sha) row exists already. Link the caller, then decide."""
+    await _link(session, user, repo.id)
+
     if repo.status == RepoStatus.READY:
         if job is None:  # Only seeded or hand-made rows lack a job.
             job = IngestionJob(repo_id=repo.id, stage=JobStage.DONE, progress=100)
             session.add(job)
-            await session.commit()
+        await session.commit()
         return ImportResult(repo, job, queued=False)
 
-    if repo.status != RepoStatus.FAILED and repo.user_id != user.id:
-        raise AppError(
-            "import_in_progress",
-            "Someone else is importing this commit right now. Try again in a minute.",
-            409,
-        )
     if repo.status != RepoStatus.FAILED:
-        # Same user, still queued or running: hand back the live job.
+        # Queued or running, maybe for someone else: share the live job.
         assert job is not None
+        await session.commit()
         return ImportResult(repo, job, queued=False)
 
-    # A failed import is retried, and the retrying user takes it over.
+    # A failed import is retried.
     repo.status = RepoStatus.QUEUED
-    repo.user_id = user.id
     if job is None:
         job = IngestionJob(repo_id=repo.id)
         session.add(job)
@@ -165,8 +172,9 @@ async def _enqueue_or_fail(
 
 
 def _readable_by(user: User) -> ColumnElement[bool]:
-    # See ADR-0008: owners, plus anyone for an already indexed (public) repo.
-    return or_(Repository.user_id == user.id, Repository.status == RepoStatus.READY)
+    # See ADR-0008: a link to the user, or any user for an already indexed (public) repo.
+    linked = exists().where(UserRepo.repo_id == Repository.id, UserRepo.user_id == user.id)
+    return or_(linked, Repository.status == RepoStatus.READY)
 
 
 def _not_found(what: str) -> AppError:
@@ -177,12 +185,13 @@ def _not_found(what: str) -> AppError:
 async def list_repos(
     session: AsyncSession, user: User, limit: int, offset: int
 ) -> tuple[list[Repository], int]:
-    mine = Repository.user_id == user.id
-    total = await session.scalar(select(func.count()).select_from(Repository).where(mine))
+    mine = UserRepo.user_id == user.id
+    total = await session.scalar(select(func.count()).select_from(UserRepo).where(mine))
     rows = await session.scalars(
         select(Repository)
+        .join(UserRepo, UserRepo.repo_id == Repository.id)
         .where(mine)
-        .order_by(Repository.created_at.desc(), Repository.id.desc())
+        .order_by(UserRepo.created_at.desc(), Repository.id.desc())
         .limit(limit)
         .offset(offset)
     )
