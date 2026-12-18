@@ -20,6 +20,7 @@ from app.services.ingest_errors import IngestError, RetryableError, describe_fai
 from app.services.languages import grammar_for_path, language_for_path
 from app.services.parser import Chunk, chunk_file, parse_text
 from app.services.progress import JobEvent
+from app.services.retention import prune_older_snapshots
 from app.services.store import IndexWriter, clear_index, write_edges
 
 logger = logging.getLogger("app.ingestion")
@@ -116,6 +117,13 @@ async def process_job(
     repo.status = RepoStatus.READY
     repo.indexed_at = job.finished_at
     await progress.set(JobStage.DONE, 100)
+
+    # Housekeeping after success. A failure here must not turn a good index into a failed job.
+    try:
+        await prune_older_snapshots(session, repo)
+    except Exception:
+        await session.rollback()
+        logger.warning("pruning failed", extra={"job_id": job_id}, exc_info=True)
 
 
 async def _index_files(
