@@ -11,6 +11,7 @@ from app.core.config import Settings, get_settings
 from app.core.security import unauthorized, verify_session_token
 from app.db.session import get_db
 from app.models import User
+from app.services.github import GitHubClient
 from app.services.users import get_or_create_user
 
 SettingsDep = Annotated[Settings, Depends(get_settings)]
@@ -24,6 +25,15 @@ async def get_redis(request: Request) -> Redis:
 
 
 RedisDep = Annotated[Redis, Depends(get_redis)]
+
+
+async def get_github(request: Request) -> GitHubClient:
+    """The shared GitHub client. Tests replace it with dependency_overrides or respx."""
+    github: GitHubClient = request.app.state.github
+    return github
+
+
+GitHubDep = Annotated[GitHubClient, Depends(get_github)]
 
 
 # auto_error=False so a missing header gets our error body instead of FastAPI's default.
