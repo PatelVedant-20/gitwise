@@ -47,6 +47,7 @@ class IndexWriter:
         language: str | None,
         chunks: list[Chunk],
         refs: list[ImportRef],
+        complexity: int | None = None,
     ) -> None:
         self._pending.append(
             _PendingFile(
@@ -55,6 +56,7 @@ class IndexWriter:
                     "path": source.path,
                     "language": language,
                     "loc": source.loc,
+                    "complexity": complexity,
                 },
                 chunks=chunks,
             )

@@ -1,6 +1,7 @@
 """Shapes of the `findings` stored in the `analyses` table. Later commits add more kinds."""
 
 from datetime import date, datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -39,3 +40,29 @@ class CommitInsights(BaseModel):
     partial: bool = Field(
         description="True if rate limits or caps cut the history short: numbers are lower bounds."
     )
+
+
+class ComplexityThresholds(BaseModel):
+    function_ccn: int = Field(description="A function is flagged when its complexity is over this.")
+    file_lines: int = Field(description="A file is flagged when it has more lines than this.")
+
+
+class FlaggedFile(BaseModel):
+    path: str
+    loc: int
+    max_ccn: int | None = Field(
+        description="Highest complexity of any function; null if unmeasured."
+    )
+    reasons: list[Literal["complex_function", "large_file"]]
+
+
+class ComplexityReport(BaseModel):
+    """Findings for `AnalysisKind.COMPLEXITY`."""
+
+    thresholds: ComplexityThresholds
+    files_total: int
+    files_measured: int = Field(description="Files in a language complexity is measured for.")
+    max_ccn: int | None
+    average_max_ccn: float | None = Field(description="Mean of each measured file's highest CCN.")
+    flagged_total: int
+    flagged: list[FlaggedFile] = Field(description="Worst first, capped; see `flagged_total`.")
