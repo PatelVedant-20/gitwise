@@ -8,6 +8,7 @@ from app.models.ingestion_job import IngestionJob, JobStage
 from app.models.repo_summary import RepoSummary
 from app.models.repository import Repository, RepoStatus
 from app.models.user import User
+from app.models.user_repo import UserRepo
 
 __all__ = [
     "Analysis",
@@ -24,4 +25,5 @@ __all__ = [
     "RepoSummary",
     "Repository",
     "User",
+    "UserRepo",
 ]
