@@ -279,6 +279,11 @@ def summary_llm(behaviour: object) -> tuple[LLMClient, FakeCompleter]:
     return LLMClient(settings=settings, completer=completer), completer
 
 
+def overview_calls(completer: FakeCompleter) -> int:
+    """Calls that asked for prose; the architecture labels ask for JSON."""
+    return sum(1 for call in completer.calls if not call.get("response_format"))
+
+
 @respx.mock
 async def test_a_run_writes_a_missing_summary_and_leaves_an_existing_one_alone(
     db_session: AsyncSession, redis_client: aioredis.Redis, indexed: tuple[int, Path]
@@ -292,7 +297,7 @@ async def test_a_run_writes_a_missing_summary_and_leaves_an_existing_one_alone(
     state = await run_analysis(
         db_session, redis_client, github(), registry(), repo_id, Settings(), now=NOW, llm=llm
     )
-    assert state.state == "done" and len(completer.calls) == 1
+    assert state.state == "done" and overview_calls(completer) == 1
     db_session.expire_all()
     assert (await db_session.get(RepoSummary, repo_id)).summary == SUMMARY_TEXT  # type: ignore[union-attr]
 
@@ -300,7 +305,7 @@ async def test_a_run_writes_a_missing_summary_and_leaves_an_existing_one_alone(
     await run_analysis(
         db_session, redis_client, github(), registry(), repo_id, Settings(), now=NOW, llm=llm
     )
-    assert len(completer.calls) == 1
+    assert overview_calls(completer) == 1
 
 
 @respx.mock
@@ -331,6 +336,37 @@ async def test_a_run_without_a_model_does_not_touch_the_summary(
     mock_history()
     await run_analysis(db_session, redis_client, github(), registry(), repo_id, Settings(), now=NOW)
     assert await db_session.get(RepoSummary, repo_id) is None
+
+
+@respx.mock
+async def test_a_run_labels_the_architecture_once_and_then_leaves_it_alone(
+    db_session: AsyncSession, redis_client: aioredis.Redis, indexed: tuple[int, Path]
+) -> None:
+    from app.schemas.architecture import Architecture
+    from tests.fake_llm import RepoCompleter
+
+    repo_id, root = indexed
+    await index_directory(db_session, repo_id, root)
+    mock_registries()
+    mock_history()
+    completer = RepoCompleter(SUMMARY_TEXT)
+    settings = get_settings().model_copy(update={"llm_model": SUMMARY_MODEL, "llm_fallback": ""})
+    llm = LLMClient(settings=settings, completer=completer)
+
+    await run_analysis(
+        db_session, redis_client, github(), registry(), repo_id, Settings(), now=NOW, llm=llm
+    )
+    db_session.expire_all()
+    row = await db_session.get(RepoSummary, repo_id)
+    assert row is not None and row.architecture is not None
+    assert Architecture.model_validate(row.architecture).source == "model"
+    assert row.summary == SUMMARY_TEXT
+    calls = len(completer.calls)  # One for the overview, one for the labels
+
+    await run_analysis(
+        db_session, redis_client, github(), registry(), repo_id, Settings(), now=NOW, llm=llm
+    )
+    assert calls == 2 and len(completer.calls) == calls
 
 
 async def test_a_deleted_repo_ends_the_run_as_failed(
