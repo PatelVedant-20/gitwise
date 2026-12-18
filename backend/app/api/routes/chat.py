@@ -1,0 +1,52 @@
+"""Ask a question about an indexed repository and stream the answer."""
+
+from fastapi import APIRouter, Depends
+
+from app.api.deps import CurrentUser, DbSession, EmbedderDep, LlmDep, SessionMakerDep, SettingsDep
+from app.api.responses import EventStreamResponse, error_responses
+from app.core.config import get_settings
+from app.core.rate_limit import rate_limit
+from app.schemas.chat import ChatRequest
+from app.services import chat as chat_service
+
+router = APIRouter(prefix="/repos", tags=["chat"])
+
+_settings = get_settings()
+
+
+@router.post(
+    "/{repo_id}/chat",
+    response_class=EventStreamResponse,
+    dependencies=[Depends(rate_limit("chat", _settings.chat_rate_limit, 60))],
+    responses={
+        200: {
+            "description": (
+                "A `text/event-stream`. Events, in order: `token` (repeated; `TokenEvent`), "
+                "then `citations` (`CitationsEvent`) and `done` (`DoneEvent`). At any point the "
+                "stream may instead end with `error` (`ErrorEvent`; switch on `code`, for "
+                "example `llm_rate_limited` or `llm_unavailable`). Lines starting with `:` are "
+                "heartbeats. Citations hold only ranges the model was shown."
+            ),
+        },
+        **error_responses(401, 404, 409, 422, 429),
+    },
+)
+async def chat(
+    repo_id: int,
+    body: ChatRequest,
+    user: CurrentUser,
+    session: DbSession,
+    maker: SessionMakerDep,
+    settings: SettingsDep,
+    llm: LlmDep,
+    embedder: EmbedderDep,
+) -> EventStreamResponse:
+    """Answer a question from the repository's code. Needs `Authorization: Bearer`.
+
+    Only repositories in the caller's own list can be asked about; others are 404.
+    """
+    start = await chat_service.start_chat(session, user, repo_id, body.session_id, body.message)
+    return EventStreamResponse(
+        chat_service.stream_chat(start, maker=maker, llm=llm, embedder=embedder, settings=settings),
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
