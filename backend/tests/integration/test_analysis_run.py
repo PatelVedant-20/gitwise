@@ -13,8 +13,16 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.analysis.registry import NPM_URL, PYPI_URL, RegistryClient
-from app.core.config import Settings
-from app.models import Analysis, AnalysisKind, FileNode, IngestionJob, Repository, RepoStatus
+from app.core.config import Settings, get_settings
+from app.models import (
+    Analysis,
+    AnalysisKind,
+    FileNode,
+    IngestionJob,
+    Repository,
+    RepoStatus,
+    RepoSummary,
+)
 from app.schemas.analysis import CommitInsights, HotspotReport, RiskReport
 from app.services.analysis_run import (
     begin_run,
@@ -24,8 +32,10 @@ from app.services.analysis_run import (
     schedule_analysis,
 )
 from app.services.github import GitHubClient, build_http_client
+from app.services.llm import LLMClient
 from app.services.risk import run_risk_report
 from app.workers.tasks import analyze_repo, ingest_repo
+from tests.fake_llm import FakeCompleter, response, unavailable_error
 from tests.indexing import index_directory
 from tests.integration.conftest import ZIP_URL
 from tests.sample_repo import build_sample_repo, zip_sample_repo
@@ -257,6 +267,70 @@ async def test_a_repo_without_a_risk_report_skips_that_step_quietly(
     )
     assert state.state == "done"
     assert AnalysisKind.RISK not in await stored(db_session, repo_id)
+
+
+SUMMARY_MODEL = "gemini/fake"
+SUMMARY_TEXT = "A small shop with a Python order service and a TypeScript client, as a demo."
+
+
+def summary_llm(behaviour: object) -> tuple[LLMClient, FakeCompleter]:
+    completer = FakeCompleter({SUMMARY_MODEL: behaviour})
+    settings = get_settings().model_copy(update={"llm_model": SUMMARY_MODEL, "llm_fallback": ""})
+    return LLMClient(settings=settings, completer=completer), completer
+
+
+@respx.mock
+async def test_a_run_writes_a_missing_summary_and_leaves_an_existing_one_alone(
+    db_session: AsyncSession, redis_client: aioredis.Redis, indexed: tuple[int, Path]
+) -> None:
+    repo_id, root = indexed
+    await index_directory(db_session, repo_id, root)
+    mock_registries()
+    mock_history()
+    llm, completer = summary_llm(response(SUMMARY_TEXT))
+
+    state = await run_analysis(
+        db_session, redis_client, github(), registry(), repo_id, Settings(), now=NOW, llm=llm
+    )
+    assert state.state == "done" and len(completer.calls) == 1
+    db_session.expire_all()
+    assert (await db_session.get(RepoSummary, repo_id)).summary == SUMMARY_TEXT  # type: ignore[union-attr]
+
+    # A second run does not spend model quota on a summary that exists.
+    await run_analysis(
+        db_session, redis_client, github(), registry(), repo_id, Settings(), now=NOW, llm=llm
+    )
+    assert len(completer.calls) == 1
+
+
+@respx.mock
+async def test_a_model_outage_does_not_spoil_the_run(
+    db_session: AsyncSession, redis_client: aioredis.Redis, indexed: tuple[int, Path]
+) -> None:
+    repo_id, root = indexed
+    await index_directory(db_session, repo_id, root)
+    mock_registries()
+    mock_history()
+    llm, _ = summary_llm(unavailable_error(SUMMARY_MODEL))
+    state = await run_analysis(
+        db_session, redis_client, github(), registry(), repo_id, Settings(), now=NOW, llm=llm
+    )
+    assert (state.state, state.error_code) == ("done", None)
+    db_session.expire_all()
+    row = await db_session.get(RepoSummary, repo_id)
+    assert row is not None and row.summary == "" and row.stack["frameworks"]  # type: ignore[index]
+
+
+@respx.mock
+async def test_a_run_without_a_model_does_not_touch_the_summary(
+    db_session: AsyncSession, redis_client: aioredis.Redis, indexed: tuple[int, Path]
+) -> None:
+    repo_id, root = indexed
+    await index_directory(db_session, repo_id, root)
+    mock_registries()
+    mock_history()
+    await run_analysis(db_session, redis_client, github(), registry(), repo_id, Settings(), now=NOW)
+    assert await db_session.get(RepoSummary, repo_id) is None
 
 
 async def test_a_deleted_repo_ends_the_run_as_failed(

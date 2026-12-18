@@ -1,7 +1,8 @@
 """Runs the analyses for a repository again, and tracks whether a run is in progress.
 
 A run recomputes everything that does not need the repository's files: commit insights,
-hotspots, the complexity report and the dependency check (see ADR-0011). Each step is
+hotspots, the complexity report and the dependency check (see ADR-0011), and writes the
+repository overview if it is missing. Each step is
 independent, so a GitHub outage still leaves the other three refreshed.
 
 Two Redis keys per repository. `analysis:lock` is set with NX while a run is queued or
@@ -27,7 +28,10 @@ from app.services.complexity import run_complexity_report
 from app.services.github import GitHubClient
 from app.services.history import run_commit_insights
 from app.services.hotspots import run_hotspots
+from app.services.llm import LLMClient
+from app.services.prompts import RepoRef
 from app.services.risk import refresh_risk_report
+from app.services.summary import generate_summary, has_overview
 from app.workers.queue import EnqueueAnalysis
 
 logger = logging.getLogger("app.analysis_run")
@@ -136,6 +140,7 @@ async def run_analysis(
     repo_id: int,
     settings: Settings,
     now: datetime | None = None,
+    llm: LLMClient | None = None,
 ) -> RunState:
     """Recompute every analysis that does not need the files. Never raises."""
     state = await begin_run(redis, repo_id) or RunState(
@@ -152,11 +157,18 @@ async def run_analysis(
         await run_commit_insights(session, github, repo, settings, now)
         await session.commit()
 
+    async def summary() -> None:
+        # Only fills a gap: a summary that exists is not rewritten (it costs model quota).
+        if llm is not None and not await has_overview(session, repo_id):
+            ref = RepoRef(repo.owner, repo.name, repo.commit_sha)
+            await generate_summary(session, repo_id, ref, llm, settings)
+
     steps: dict[str, Callable[[], Awaitable[object]]] = {
         "commit_insights": history,
         "hotspots": lambda: run_hotspots(session, repo_id),
         "complexity": lambda: run_complexity_report(session, repo_id),
         "risk": lambda: refresh_risk_report(session, repo_id, registry),
+        "summary": summary,
     }
     errors: list[str] = []
     for name, step in steps.items():
