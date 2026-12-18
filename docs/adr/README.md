@@ -11,5 +11,6 @@
 | [0007](0007-session-jwt-claims.md) | Session JWT is a plain HS256 token with fixed claims | Accepted |
 | [0008](0008-repo-visibility-and-import-reuse.md) | Who can read a repo, and what a repeat import does | Accepted |
 | [0009](0009-tree-sitter-grammars-bundled.md) | Pin tree-sitter-language-pack below 1.0 so grammars are bundled | Accepted |
+| [0010](0010-one-snapshot-per-repo.md) | Keep one indexed snapshot per repository | Accepted |
 
 New ADRs copy the template in any existing file and take the next number.
