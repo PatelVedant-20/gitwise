@@ -79,6 +79,18 @@ class Settings(BaseSettings):
     groq_rpm: int = 30
     groq_rpd: int = 1000
     groq_tpm: int = 12_000
+    # Local cross-encoder reranker (needs `uv sync --extra rerank`). Off unless enabled; when it
+    # is off or cannot load, results keep the fused search order.
+    rerank_enabled: bool = False
+    rerank_model: str = ""
+    # How many chunks go to the model at the end, and the most prompt text they may add up to
+    # (tokens, estimated as characters / 4).
+    rerank_top_n: int = 10
+    # How many of the fused search results the model scores. It costs about 0.1 s per chunk on
+    # a laptop CPU, so a smaller number is faster and may miss a good chunk ranked lower.
+    rerank_candidates: int = 30
+    rerank_max_tokens: int = 12_000
+    rerank_timeout_seconds: float = 15.0
     # Tracing is off unless both keys are set.
     langfuse_public_key: str = ""
     langfuse_secret_key: SecretStr = SecretStr("")

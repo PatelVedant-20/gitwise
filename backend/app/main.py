@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -11,6 +12,7 @@ from app.core.errors import register_error_handlers
 from app.core.logging import REQUEST_ID_HEADER, RequestIdMiddleware, configure_logging
 from app.db.session import engine
 from app.services.github import GitHubClient, build_http_client
+from app.services.rerank import warm_up
 
 
 @asynccontextmanager
@@ -20,9 +22,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.redis = aioredis.from_url(settings.redis_url, decode_responses=True)
     github_http = build_http_client(settings)
     app.state.github = GitHubClient(github_http)
+    # Load the reranker in the background: the API accepts requests while it loads, and a
+    # question that arrives sooner just keeps the search order.
+    warming = asyncio.create_task(warm_up(settings)) if settings.rerank_enabled else None
     try:
         yield
     finally:
+        if warming is not None:
+            warming.cancel()
         await github_http.aclose()
         await app.state.redis.aclose()
         await engine.dispose()
