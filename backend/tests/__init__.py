@@ -23,7 +23,9 @@ for name in (
     "LLM_MODEL",
     "LLM_FALLBACK",
     "EMBED_MODEL",
+    "RERANK_MODEL",
     "LANGFUSE_PUBLIC_KEY",
     "LANGFUSE_SECRET_KEY",
 ):
     os.environ[name] = ""
+os.environ["RERANK_ENABLED"] = "false"

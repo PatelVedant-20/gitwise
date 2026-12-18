@@ -22,6 +22,23 @@ dependencies = [
     "uvicorn[standard]>=0.57.0",
 ]
 
+[project.optional-dependencies]
+# The local cross-encoder reranker (ADR-0013). Heavy (torch), so it is opt-in:
+#   uv sync --extra rerank
+# torch is listed so that [tool.uv.sources] below applies to it (sources only cover direct
+# dependencies).
+rerank = ["sentence-transformers>=5.1.0", "torch>=2.4"]
+
+[tool.uv.sources]
+# On Linux (CI, Docker) PyPI's torch is a CUDA build of about 2 GB. Use the CPU-only build.
+# Windows and macOS wheels on PyPI are CPU builds already.
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
 [tool.ruff]
 line-length = 100
 # Alembic generates these files from its own template, which does not follow our
@@ -39,6 +56,9 @@ testpaths = ["tests"]
 # The sample repo holds files that look like tests. They are data, never collected.
 norecursedirs = ["fixtures"]
 asyncio_mode = "auto"
+markers = [
+    "slow: loads the real reranker model. Needs `uv sync --extra rerank`, a model download, and RUN_SLOW_TESTS=1.",
+]
 filterwarnings = [
     # Raised while importing LiteLLM's response types; nothing we can change.
     "ignore:.*ReadOnly. qualifier:UserWarning",
@@ -64,4 +84,9 @@ ignore_missing_imports = true
 [[tool.mypy.overrides]]
 # lizard ships no type information.
 module = ["lizard", "lizard.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# Only installed with the optional `rerank` extra, which CI does not install.
+module = ["sentence_transformers", "sentence_transformers.*"]
 ignore_missing_imports = true

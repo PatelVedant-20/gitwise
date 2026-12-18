@@ -6,8 +6,11 @@ WORKDIR /app
 ENV UV_COMPILE_BYTECODE=1 PYTHONUNBUFFERED=1 PATH="/app/.venv/bin:$PATH"
 
 # Dependencies first, so code changes do not reinstall them.
+# The local reranker (torch, about 0.9 GB more) is opt-in: --build-arg RERANK=true
+ARG RERANK=false
 COPY pyproject.toml uv.lock .python-version ./
-RUN uv sync --frozen --no-dev --no-install-project
+RUN if [ "$RERANK" = "true" ]; then EXTRA="--extra rerank"; fi; \
+    uv sync --frozen --no-dev --no-install-project $EXTRA
 
 COPY . .
 
