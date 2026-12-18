@@ -167,3 +167,14 @@ def test_openapi_declares_bearer_auth_and_202_for_import(
     import_op = schema["paths"]["/api/v1/repos"]["post"]
     assert {"200", "202"} <= set(import_op["responses"])  # type: ignore[arg-type]
     assert import_op["security"]
+
+
+def test_every_authenticated_endpoint_documents_401(
+    schema: dict[str, dict[str, dict[str, object]]],
+) -> None:
+    public = {"/api/v1/health", "/api/v1/ready"}
+    for path, operations in schema["paths"].items():
+        if path in public:
+            continue
+        for method, operation in operations.items():
+            assert "401" in operation["responses"], f"{method} {path} does not document 401"  # type: ignore[operator]
