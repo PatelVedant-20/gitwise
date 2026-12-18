@@ -13,6 +13,7 @@ from app.db.session import get_db
 from app.models import User
 from app.services.github import GitHubClient
 from app.services.users import get_or_create_user
+from app.workers.queue import EnqueueIngest, enqueue_ingest
 
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 DbSession = Annotated[AsyncSession, Depends(get_db)]
@@ -34,6 +35,14 @@ async def get_github(request: Request) -> GitHubClient:
 
 
 GitHubDep = Annotated[GitHubClient, Depends(get_github)]
+
+
+def get_enqueue_ingest() -> EnqueueIngest:
+    """Publishes ingest tasks. Tests override this to record calls instead."""
+    return enqueue_ingest
+
+
+EnqueueDep = Annotated[EnqueueIngest, Depends(get_enqueue_ingest)]
 
 
 # auto_error=False so a missing header gets our error body instead of FastAPI's default.
