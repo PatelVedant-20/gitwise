@@ -51,6 +51,10 @@ class Settings(BaseSettings):
     chat_prompt_tokens: int = 16_000
     chat_history_tokens: int = 2_000
     chat_summary_tokens: int = 600
+    # The repository summary prompt: its whole size, and how much README may go into it.
+    # Kept small on purpose: it runs once per repository on the free tier.
+    summary_prompt_tokens: int = 2500
+    summary_readme_chars: int = 6000
     # Requests per user per minute, shared by the tree, file, graph and analysis reads.
     read_rate_limit: int = 120
     # Analysis re-runs per user per hour: each one calls GitHub.

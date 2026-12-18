@@ -22,6 +22,7 @@ from app.models import (
     JobStage,
     Repository,
     RepoStatus,
+    RepoSummary,
 )
 from app.schemas.analysis import ComplexityReport, RiskReport
 from app.services.progress import JobEvent, channel
@@ -251,3 +252,109 @@ async def test_risk_report_for_the_sample_repo(
     stored = json.dumps(row.findings)
     for value in (FAKE_AWS_KEY, FAKE_GITHUB_TOKEN, FAKE_PASSWORD):
         assert value not in stored and value not in caplog.text
+
+
+SUMMARY_TEXT = "A small shop with a Python order service and a TypeScript client, as a demo."
+
+
+def fake_model(monkeypatch: pytest.MonkeyPatch, behaviour: object) -> object:
+    """Make the worker's model client a fake, as `LLM_MODEL` would in production."""
+    from app.core.config import get_settings
+    from app.services.llm import LLMClient
+    from app.workers import tasks
+    from tests.fake_llm import FakeCompleter
+
+    completer = FakeCompleter({"gemini/fake": behaviour})
+    settings = get_settings().model_copy(update={"llm_model": "gemini/fake", "llm_fallback": ""})
+    monkeypatch.setattr(
+        tasks, "_llm", lambda redis: LLMClient(settings=settings, completer=completer)
+    )
+    return completer
+
+
+async def summary_of(
+    session_factory: async_sessionmaker[AsyncSession], repo_id: int
+) -> RepoSummary:
+    async with session_factory() as session:
+        row = await session.get(RepoSummary, repo_id)
+        assert row is not None
+        return row
+
+
+@respx.mock
+async def test_the_summarizing_stage_stores_the_overview_and_the_facts(
+    committed_job: int,
+    session_factory: async_sessionmaker[AsyncSession],
+    sample_zip: bytes,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tests.fake_llm import response
+
+    fake_model(monkeypatch, response(SUMMARY_TEXT))
+    respx.get(ZIP_URL).respond(content=sample_zip)
+    job, repo = await run_pipeline(session_factory, committed_job)
+    assert job.stage == JobStage.DONE
+    row = await summary_of(session_factory, repo.id)
+    assert row.summary == SUMMARY_TEXT
+    assert [f["name"] for f in row.stack["frameworks"]] == ["React", "Express", "Django", "Flask"]  # type: ignore[index]
+    assert row.run_steps[0] == {  # type: ignore[index]
+        "label": "Install",
+        "command": "npm install",
+        "source": "package.json",
+    }
+
+
+@respx.mock
+async def test_a_failing_model_never_fails_the_index(
+    committed_job: int,
+    session_factory: async_sessionmaker[AsyncSession],
+    sample_zip: bytes,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tests.fake_llm import unavailable_error
+
+    fake_model(monkeypatch, unavailable_error("gemini/fake"))
+    respx.get(ZIP_URL).respond(content=sample_zip)
+    job, repo = await run_pipeline(session_factory, committed_job)
+    assert (job.stage, job.progress, job.error_code) == (JobStage.DONE, 100, None)
+    assert repo.status == RepoStatus.READY
+    row = await summary_of(session_factory, repo.id)
+    assert row.summary == "" and row.stack["frameworks"] and row.run_steps  # type: ignore[index]
+
+
+@respx.mock
+async def test_without_a_model_the_facts_are_still_stored(
+    committed_job: int, session_factory: async_sessionmaker[AsyncSession], sample_zip: bytes
+) -> None:
+    respx.get(ZIP_URL).respond(content=sample_zip)  # LLM_MODEL is blank in tests
+    job, repo = await run_pipeline(session_factory, committed_job)
+    assert job.stage == JobStage.DONE
+    row = await summary_of(session_factory, repo.id)
+    assert row.summary == "" and row.run_steps
+
+
+@respx.mock
+async def test_running_the_job_again_leaves_one_summary_row(
+    committed_job: int,
+    session_factory: async_sessionmaker[AsyncSession],
+    sample_zip: bytes,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from sqlalchemy import func
+
+    from tests.fake_llm import response
+
+    fake_model(monkeypatch, response(SUMMARY_TEXT))
+    respx.get(ZIP_URL).respond(content=sample_zip)
+    _, repo = await run_pipeline(session_factory, committed_job)
+    async with session_factory() as session:
+        job = await session.get(IngestionJob, committed_job)
+        assert job is not None
+        job.stage, job.progress = JobStage.SUMMARIZING, 95  # A redelivered, interrupted job
+        await session.commit()
+    await run_pipeline(session_factory, committed_job)
+    async with session_factory() as session:
+        count = await session.scalar(
+            select(func.count()).select_from(RepoSummary).where(RepoSummary.repo_id == repo.id)
+        )
+    assert count == 1
