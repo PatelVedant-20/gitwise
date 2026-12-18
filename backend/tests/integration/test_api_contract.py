@@ -137,6 +137,7 @@ EXPECTED_OPERATIONS = {
     ("get", "/api/v1/repos/{repo_id}/graph"),
     ("get", "/api/v1/repos/{repo_id}/analysis"),
     ("post", "/api/v1/repos/{repo_id}/analysis"),
+    ("post", "/api/v1/repos/{repo_id}/chat"),
 }
 
 
@@ -150,6 +151,22 @@ def test_openapi_lists_every_endpoint_under_api_v1(
 ) -> None:
     operations = {(method, path) for path, ops in schema["paths"].items() for method in ops}
     assert operations == EXPECTED_OPERATIONS
+
+
+def test_chat_event_payloads_are_in_the_schema(
+    schema: dict[str, dict[str, dict[str, object]]],
+) -> None:
+    """A stream has no typed body, so the event data types are published as components."""
+    components: dict[str, dict[str, object]] = schema["components"]["schemas"]  # type: ignore[assignment]
+    for name in ("TokenEvent", "CitationsEvent", "DoneEvent", "ErrorEvent", "CitationOut"):
+        assert name in components, name
+    assert set(components["DoneEvent"]["properties"]) >= {  # type: ignore[call-overload]
+        "session_id",
+        "message_id",
+        "model",
+        "tokens_in",
+        "tokens_out",
+    }
 
 
 def test_openapi_responses_are_all_typed(schema: dict[str, dict[str, dict[str, object]]]) -> None:
