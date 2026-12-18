@@ -11,6 +11,7 @@ import asyncio
 import os
 from collections.abc import AsyncIterator, Callable, Coroutine
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from alembic import command
+from app.api.deps import get_session_maker
 from app.core.config import get_settings
 from app.db.seed import fake_embedding
 from app.db.session import get_db
@@ -154,7 +156,12 @@ async def app(db_session: AsyncSession, redis_client: aioredis.Redis) -> FastAPI
     async def override_get_db() -> AsyncIterator[AsyncSession]:
         yield db_session
 
+    @asynccontextmanager
+    async def shared_session() -> AsyncIterator[AsyncSession]:
+        yield db_session  # Streams read through the test transaction, and must not close it.
+
     app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_session_maker] = lambda: shared_session
     return app
 
 
