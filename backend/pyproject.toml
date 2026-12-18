@@ -39,6 +39,10 @@ testpaths = ["tests"]
 # The sample repo holds files that look like tests. They are data, never collected.
 norecursedirs = ["fixtures"]
 asyncio_mode = "auto"
+filterwarnings = [
+    # Raised while importing LiteLLM's response types; nothing we can change.
+    "ignore:.*ReadOnly. qualifier:UserWarning",
+]
 # Run all async fixtures and tests on one event loop.
 asyncio_default_fixture_loop_scope = "session"
 asyncio_default_test_loop_scope = "session"

@@ -26,8 +26,8 @@ from app.models import (
     User,
     UserRepo,
 )
+from app.models.code_chunk import EMBEDDING_DIM
 
-EMBEDDING_DIM = 768
 # Real GitHub ids are positive, so the seed user can never collide with one.
 SEED_GITHUB_ID = -1
 SEED_OWNER = "example"

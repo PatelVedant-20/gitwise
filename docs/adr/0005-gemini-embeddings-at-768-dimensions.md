@@ -18,3 +18,10 @@ Request 768 dimensions. Use task type `RETRIEVAL_DOCUMENT` for chunks and `RETRI
 - 768 dimensions use a quarter of the storage of 3072.
 - Changing dimension or model later means re-embedding every chunk.
 - Mixing task types incorrectly degrades retrieval, so both are set in `services/embeddings.py` only.
+
+## Implementation notes (added with `services/embeddings.py`)
+- **LiteLLM can do both.** For `gemini/gemini-embedding-001`, `task_type` is sent as Gemini's `taskType` and `dimensions` as `outputDimensionality`, in one `batchEmbedContents` request. A test captures the real request body to prove it, so no workaround is needed and the plan is unchanged.
+- **Normalisation is ours.** Reduced-size vectors are not unit length, so every vector is L2-normalised before it is returned. Every vector must also be exactly 768 finite numbers, or `EmbeddingError` is raised and nothing is stored.
+- **Quota.** A token bucket (`gemini-embed`) is checked before each request. If Gemini still answers 429, a batch is retried with backoff (1, 2, 4 ... seconds, capped, at most `EMBED_MAX_ATTEMPTS` tries) and then surfaces as `ThrottleError`, which means "pause and resume later", not "fail".
+- **Tests cannot use respx for LiteLLM by default**: it sends requests through aiohttp, which respx does not see, so an unmocked call would reach the real API. Tests that go through LiteLLM itself set `litellm.disable_aiohttp_transport = True` so respx can intercept; all other tests inject a fake embedder.
+- The `dimensions` and `task_type` parameters are Gemini specific. Switching `EMBED_MODEL` to another provider needs a code change here, not only an env var.
