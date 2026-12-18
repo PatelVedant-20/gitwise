@@ -15,18 +15,25 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import redis.asyncio as aioredis
 from alembic.config import Config
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
 from sqlalchemy import make_url, text
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from alembic import command
 from app.db.seed import fake_embedding
+from app.db.session import get_db
+from app.main import create_app
 from app.models import FileNode, Repository, User
 
 TEST_DATABASE_URL = os.getenv(
     "TEST_DATABASE_URL", "postgresql+asyncpg://gitwise:gitwise@localhost:5433/gitwise_test"
 )
+# Redis database 15 is only for tests and is flushed around every test that uses it.
+TEST_REDIS_URL = os.getenv("TEST_REDIS_URL", "redis://localhost:6379/15")
 ALEMBIC_INI = Path(__file__).resolve().parents[1] / "alembic.ini"
 
 
@@ -122,3 +129,34 @@ async def file_node(db_session: AsyncSession, repo: Repository) -> FileNode:
     db_session.add(node)
     await db_session.flush()
     return node
+
+
+@pytest.fixture
+async def redis_client() -> AsyncIterator[aioredis.Redis]:
+    client = aioredis.from_url(TEST_REDIS_URL, decode_responses=True)
+    await client.flushdb()
+    yield client
+    await client.flushdb()
+    await client.aclose()
+
+
+@pytest.fixture
+async def app(db_session: AsyncSession, redis_client: aioredis.Redis) -> FastAPI:
+    """The real app, wired to the test transaction and the test Redis database."""
+    app = create_app()
+    # ASGITransport does not run the lifespan, so attach the client by hand.
+    app.state.redis = redis_client
+
+    async def override_get_db() -> AsyncIterator[AsyncSession]:
+        yield db_session
+
+    app.dependency_overrides[get_db] = override_get_db
+    return app
+
+
+@pytest.fixture
+async def client(app: FastAPI) -> AsyncIterator[AsyncClient]:
+    # raise_app_exceptions=False: let the 500 handler answer instead of re-raising.
+    transport = ASGITransport(app=app, raise_app_exceptions=False)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        yield client

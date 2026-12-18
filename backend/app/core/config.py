@@ -1,0 +1,55 @@
+"""Application settings, read only from environment variables (and a local .env file)."""
+
+from functools import lru_cache
+from typing import Annotated, Literal
+
+from pydantic import SecretStr, field_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    # The first file that exists wins per key; real environment variables beat both.
+    model_config = SettingsConfigDict(
+        env_file=(".env", "../.env"), env_file_encoding="utf-8", extra="ignore"
+    )
+
+    env: Literal["development", "test", "production"] = "development"
+
+    database_url: str = "postgresql+asyncpg://gitwise:gitwise@localhost:5433/gitwise"
+    redis_url: str = "redis://localhost:6379/0"
+
+    # Shared with NextAuth, which signs the session JWT. Empty means "not configured":
+    # every token is then rejected rather than verified against an empty key.
+    auth_secret: SecretStr = SecretStr("")
+    # Fernet key (urlsafe base64, 32 bytes) used to encrypt GitHub access tokens.
+    fernet_key: SecretStr = SecretStr("")
+    # Optional. Without it GitHub allows 60 requests an hour per IP.
+    github_token: SecretStr = SecretStr("")
+
+    # Comma separated list, for example "http://localhost:3000,https://app.example.com".
+    cors_origins: Annotated[list[str], NoDecode] = ["http://localhost:3000"]
+
+    max_repo_size_mb: int = 50
+    max_repo_files: int = 5000
+
+    # Imports per user per UTC day.
+    daily_import_quota: int = 10
+    # Requests per user per minute.
+    import_rate_limit: int = 5
+    chat_rate_limit: int = 20
+
+    @field_validator("cors_origins", mode="before")
+    @classmethod
+    def split_origins(cls, value: object) -> object:
+        if isinstance(value, str):
+            return [origin.strip() for origin in value.split(",") if origin.strip()]
+        return value
+
+    @property
+    def is_production(self) -> bool:
+        return self.env == "production"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
