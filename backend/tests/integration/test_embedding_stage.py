@@ -1,0 +1,471 @@
+"""The resumable embedding stage, on a real database with a fake embedder.
+
+Nothing here reaches a model provider: the embedder is `FakeEmbeddingProvider`, which can run
+out of "quota" on demand, and the zipball is served by respx.
+"""
+
+import asyncio
+import math
+from typing import Any
+
+import pytest
+import respx
+from httpx import AsyncClient
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.core.config import Settings, get_settings
+from app.db.seed import fake_embedding
+from app.models import CodeChunk, IngestionJob, JobStage, Repository, RepoStatus
+from app.services import ingestion
+from app.services.embedding_stage import coverage, embedding_text
+from app.services.embeddings import EmbeddingError
+from app.services.ingest_errors import EmbeddingStageError, QuotaPaused
+from app.services.progress import JobEvent
+from app.workers import tasks
+from app.workers.tasks import ingest_repo, pause_seconds
+from tests.fake_embeddings import FakeEmbeddingProvider
+from tests.github_mocks import mock_github
+from tests.integration.conftest import ZIP_URL
+from tests.integration.test_api_repos_import import HEADERS, URL
+from tests.integration.test_worker import PROJECT, zip_bytes
+
+# Ten chunks are made from PROJECT. Batches of three leave a short last batch.
+BATCH = 3
+
+
+def settings(**overrides: Any) -> Settings:
+    return get_settings().model_copy(update={"embed_batch_size": BATCH, **overrides})
+
+
+class Events:
+    def __init__(self) -> None:
+        self.events: list[JobEvent] = []
+
+    async def __call__(self, event: JobEvent) -> None:
+        self.events.append(event)
+
+
+async def run_job(
+    factory: async_sessionmaker[AsyncSession],
+    job_id: int,
+    embedder: FakeEmbeddingProvider | None,
+    events: Events | None = None,
+    **overrides: Any,
+) -> None:
+    async with factory() as session:
+        await ingestion.process_job(
+            session,
+            job_id,
+            settings(**overrides),
+            events or ingestion._noop_publish,
+            embedder=embedder,
+        )
+
+
+async def state(
+    factory: async_sessionmaker[AsyncSession], job_id: int
+) -> tuple[IngestionJob, Repository, int, int]:
+    async with factory() as session:
+        job = await session.get(IngestionJob, job_id)
+        assert job is not None
+        repo = await session.get(Repository, job.repo_id)
+        assert repo is not None
+        cov = await coverage(session, repo.id)
+        return job, repo, cov.embedded, cov.total
+
+
+@pytest.fixture(autouse=True)
+def zipball() -> Any:
+    with respx.mock(assert_all_called=False) as router:
+        router.get(ZIP_URL).respond(content=zip_bytes(PROJECT))
+        yield router
+
+
+# ---- the stage ----------------------------------------------------------------------------
+
+
+async def test_every_chunk_gets_a_unit_vector_and_the_job_finishes(
+    committed_job: int, session_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    embedder = FakeEmbeddingProvider()
+    await run_job(session_factory, committed_job, embedder)
+
+    job, repo, embedded, total = await state(session_factory, committed_job)
+    assert total >= 8 and embedded == total
+    assert (job.stage, job.progress, job.error_code) == (JobStage.DONE, 100, None)
+    assert repo.status == RepoStatus.READY
+    assert sum(embedder.batches) == total and max(embedder.batches) == BATCH
+
+    async with session_factory() as session:
+        rows = (
+            await session.execute(
+                select(CodeChunk.path, CodeChunk.symbol, CodeChunk.content, CodeChunk.embedding)
+                .where(CodeChunk.repo_id == repo.id)
+                .order_by(CodeChunk.id)
+            )
+        ).all()
+    for path, symbol, content, vector in rows:
+        assert len(vector) == 768
+        assert math.sqrt(sum(float(v) ** 2 for v in vector)) == pytest.approx(1.0, abs=1e-4)
+        # What was embedded is the chunk's location and code, and it is stored against that chunk.
+        expected = fake_embedding(embedding_text(path, symbol, content))
+        assert [float(v) for v in vector] == pytest.approx(expected, abs=1e-5)
+
+
+def test_the_embedded_text_carries_the_path_and_symbol() -> None:
+    assert embedding_text("app/a.py", "fa", "def fa(): ...") == (
+        "File: app/a.py\nSymbol: fa\n\ndef fa(): ..."
+    )
+    assert embedding_text("README.md", None, "# Demo") == "File: README.md\n\n# Demo"
+
+
+async def test_only_chunks_without_a_vector_are_embedded(
+    committed_job: int, session_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    await run_job(session_factory, committed_job, None)  # Parse only: every vector is NULL
+    job, repo, embedded, total = await state(session_factory, committed_job)
+    assert embedded == 0
+
+    marker = fake_embedding("already there")
+    async with session_factory() as session:
+        done_ids = list(
+            await session.scalars(
+                select(CodeChunk.id)
+                .where(CodeChunk.repo_id == repo.id)
+                .order_by(CodeChunk.id)
+                .limit(4)
+            )
+        )
+        await session.execute(
+            update(CodeChunk).where(CodeChunk.id.in_(done_ids)).values(embedding=marker)
+        )
+        stored = await session.get(IngestionJob, committed_job)
+        assert stored is not None
+        stored.stage = JobStage.EMBEDDING  # As if a run stopped here
+        await session.commit()
+
+    embedder = FakeEmbeddingProvider()
+    await run_job(session_factory, committed_job, embedder)
+
+    assert len(embedder.documents) == total - 4  # The four finished ones were not sent again
+    async with session_factory() as session:
+        untouched = (
+            await session.execute(select(CodeChunk.embedding).where(CodeChunk.id.in_(done_ids)))
+        ).scalars()
+        assert all([float(v) for v in vec] == pytest.approx(marker, abs=1e-5) for vec in untouched)
+    assert (await state(session_factory, committed_job))[0].stage == JobStage.DONE
+
+
+async def test_resuming_does_not_download_or_parse_again(
+    committed_job: int, session_factory: async_sessionmaker[AsyncSession], zipball: Any
+) -> None:
+    await run_job(session_factory, committed_job, None)
+    assert zipball.calls.call_count == 1
+    async with session_factory() as session:
+        before = list(await session.scalars(select(CodeChunk.id).order_by(CodeChunk.id)))
+        stored = await session.get(IngestionJob, committed_job)
+        assert stored is not None
+        stored.stage = JobStage.EMBEDDING
+        await session.commit()
+
+    await run_job(session_factory, committed_job, FakeEmbeddingProvider())
+    assert zipball.calls.call_count == 1  # No second download
+    async with session_factory() as session:
+        assert list(await session.scalars(select(CodeChunk.id).order_by(CodeChunk.id))) == before
+
+
+async def test_a_job_that_stopped_while_parsing_still_starts_clean(
+    committed_job: int, session_factory: async_sessionmaker[AsyncSession], zipball: Any
+) -> None:
+    await run_job(session_factory, committed_job, FakeEmbeddingProvider())
+    async with session_factory() as session:
+        stored = await session.get(IngestionJob, committed_job)
+        assert stored is not None
+        stored.stage, stored.progress = JobStage.PARSING, 40
+        await session.commit()
+    embedder = FakeEmbeddingProvider()
+    await run_job(session_factory, committed_job, embedder)
+    assert zipball.calls.call_count == 2  # Downloaded and parsed again, as before this stage
+    _, _, embedded, total = await state(session_factory, committed_job)
+    assert embedded == total and sum(embedder.batches) == total
+
+
+# ---- quota ------------------------------------------------------------------------------
+
+
+async def test_quota_running_out_pauses_the_job_and_keeps_what_was_embedded(
+    committed_job: int, session_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    embedder = FakeEmbeddingProvider(fail_after=7, retry_after=1234.0)  # Two batches fit
+    events = Events()
+    with pytest.raises(QuotaPaused) as caught:
+        await run_job(session_factory, committed_job, embedder, events)
+    assert caught.value.retry_after == 1234.0
+    assert (caught.value.embedded, caught.value.total >= 8) == (6, True)
+
+    job, repo, embedded, total = await state(session_factory, committed_job)
+    assert embedded == 6 < total  # Two full batches survived the stop
+    assert repo.status == RepoStatus.READY  # The code can be browsed meanwhile
+    assert job.stage == JobStage.EMBEDDING and job.finished_at is None
+    assert job.error_code == "waiting_for_quota" and "free AI quota" in (job.error or "")
+    # ...and the same notice was announced to anyone watching.
+    assert events.events[-1].error_code == "waiting_for_quota"
+    assert events.events[-1].stage == "embedding"
+
+
+async def test_after_the_quota_resets_the_job_resumes_where_it_stopped(
+    committed_job: int, session_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    embedder = FakeEmbeddingProvider(fail_after=6)
+    with pytest.raises(QuotaPaused):
+        await run_job(session_factory, committed_job, embedder)
+    sent_before = list(embedder.documents)
+    assert len(sent_before) == 6
+
+    embedder.fail_after = None  # The quota reset
+    events = Events()
+    await run_job(session_factory, committed_job, embedder, events)
+
+    job, _, embedded, total = await state(session_factory, committed_job)
+    assert embedded == total and job.stage == JobStage.DONE
+    assert (job.error_code, job.error) == (None, None)  # The waiting notice is gone
+    assert len(embedder.documents) == total  # Each chunk was sent exactly once in all
+    assert len(set(embedder.documents)) == len(embedder.documents)
+    assert events.events[0].error_code is None  # The first thing announced clears the notice
+
+
+async def test_progress_never_goes_backwards_and_follows_the_chunks_embedded(
+    committed_job: int, session_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    embedder = FakeEmbeddingProvider(fail_after=6)
+    first = Events()
+    with pytest.raises(QuotaPaused):
+        await run_job(session_factory, committed_job, embedder, first)
+    embedder.fail_after = None
+    second = Events()
+    await run_job(session_factory, committed_job, embedder, second)
+
+    progress = [e.progress for e in [*first.events, *second.events] if e.error_code is None]
+    assert progress == sorted(progress)
+    embedding = [e.progress for e in [*first.events, *second.events] if e.stage == "embedding"]
+    assert embedding[0] == 86 and max(embedding) <= 94 and len(set(embedding)) >= 3
+    assert second.events[-1].stage == "done" and second.events[-1].progress == 100
+    stages = [e.stage for e in [*first.events, *second.events]]
+    order = ["downloading", "parsing", "embedding", "summarizing", "done"]
+    assert stages == sorted(stages, key=order.index)
+
+
+async def test_an_embedding_failure_keeps_everything_that_was_parsed(
+    committed_job: int, session_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    class Broken(FakeEmbeddingProvider):
+        async def embed_documents(self, texts: list[str]) -> Any:
+            raise EmbeddingError()
+
+    with pytest.raises(EmbeddingStageError):
+        await run_job(session_factory, committed_job, Broken())
+    _, repo, embedded, total = await state(session_factory, committed_job)
+    assert (embedded, total >= 8) == (0, True)  # Chunks are all still there
+    assert repo.status == RepoStatus.READY
+
+    async with session_factory() as session:
+        await ingestion.fail_job(session, committed_job, EmbeddingStageError("x"))
+    job, repo, _, total_after = await state(session_factory, committed_job)
+    assert job.stage == JobStage.FAILED and job.error_code == "embedding_failed"
+    assert "browsed" in (job.error or "")  # A message that says what still works
+    assert repo.status == RepoStatus.READY and total_after == total  # Still browsable
+
+
+async def test_without_an_embedder_the_stage_is_skipped_and_chunks_stay_null(
+    committed_job: int, session_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    await run_job(session_factory, committed_job, None)
+    job, repo, embedded, total = await state(session_factory, committed_job)
+    assert (job.stage, repo.status, embedded) == (JobStage.DONE, RepoStatus.READY, 0)
+    assert total >= 8
+
+
+# ---- the Celery task ----------------------------------------------------------------------
+
+
+def use_embedder(
+    monkeypatch: pytest.MonkeyPatch, embedder: FakeEmbeddingProvider, **overrides: Any
+) -> None:
+    monkeypatch.setattr(tasks, "_embedder", lambda redis: embedder)
+    monkeypatch.setattr(
+        tasks,
+        "get_settings",
+        lambda: get_settings().model_copy(update={"embed_batch_size": BATCH, **overrides}),
+    )
+
+
+async def run_task(args: list[Any]) -> Any:
+    # apply() runs the task eagerly, retries included, on its own event loops.
+    return await asyncio.to_thread(lambda: ingest_repo.apply(args=args))
+
+
+class RecoversAfterOnePause(FakeEmbeddingProvider):
+    def __init__(self) -> None:
+        super().__init__(fail_after=4, retry_after=900.0)
+
+    async def embed_documents(self, texts: list[str]) -> Any:
+        try:
+            return await super().embed_documents(texts)
+        except Exception:
+            self.fail_after = None  # The quota "resets" while the task sleeps
+            raise
+
+
+async def test_the_task_retries_after_a_quota_pause_and_finishes(
+    committed_job: int,
+    session_factory: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    embedder = RecoversAfterOnePause()
+    use_embedder(monkeypatch, embedder)
+    retries: list[dict[str, Any]] = []
+    real_retry = ingest_repo.retry
+
+    def spy(*args: Any, **kwargs: Any) -> Any:
+        retries.append(kwargs)
+        return real_retry(*args, **kwargs)
+
+    monkeypatch.setattr(ingest_repo, "retry", spy)
+    await run_task([committed_job])
+
+    job, repo, embedded, total = await state(session_factory, committed_job)
+    assert (job.stage, repo.status, embedded == total) == (JobStage.DONE, RepoStatus.READY, True)
+    assert len(retries) == 1
+    assert retries[0]["args"] == [committed_job, 1]  # One pause counted
+    assert 900 <= retries[0]["countdown"] <= 900 * 1.15  # Sized from the throttle's retry-after
+    assert len(set(embedder.documents)) == len(embedder.documents) == total
+
+
+async def test_the_task_gives_up_after_the_pause_budget_but_keeps_the_index(
+    committed_job: int,
+    session_factory: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    embedder = FakeEmbeddingProvider(fail_after=0)  # Quota never comes back
+    use_embedder(monkeypatch, embedder, embed_max_pauses=2)
+    calls: list[int] = []
+    real = tasks._process
+
+    async def counted(job_id: int) -> None:
+        calls.append(job_id)
+        await real(job_id)
+
+    monkeypatch.setattr(tasks, "_process", counted)
+    await run_task([committed_job])
+
+    assert len(calls) == 3  # The first try and two pauses, then it stopped
+    job, repo, embedded, total = await state(session_factory, committed_job)
+    assert (job.stage, job.error_code) == (JobStage.FAILED, "quota_exhausted")
+    assert repo.status == RepoStatus.READY and embedded == 0 and total >= 8
+    assert "browsed" in (job.error or "")
+
+
+async def test_quota_pauses_do_not_use_up_the_retries_for_other_errors(
+    committed_job: int,
+    session_factory: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class PausesThenBlips(FakeEmbeddingProvider):
+        def __init__(self) -> None:
+            super().__init__()
+            self.script: list[str] = ["pause", "pause", "pause", "blip", "ok"]
+
+        async def embed_documents(self, texts: list[str]) -> Any:
+            step = self.script.pop(0) if self.script[0] != "ok" else "ok"
+            if step == "pause":
+                self.fail_after = 0
+                try:
+                    return await super().embed_documents(texts)
+                finally:
+                    self.fail_after = None
+            if step == "blip":
+                raise EmbeddingError()
+            return await super().embed_documents(texts)
+
+    use_embedder(monkeypatch, PausesThenBlips())
+    await run_task([committed_job])
+    job, repo, embedded, total = await state(session_factory, committed_job)
+    # Three pauses, then a transient error: still retried, because pauses are counted apart.
+    assert job.stage == JobStage.DONE and embedded == total and repo.status == RepoStatus.READY
+
+
+async def test_the_task_retries_a_failing_embedder_then_reports_it_without_losing_the_index(
+    committed_job: int,
+    session_factory: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class Broken(FakeEmbeddingProvider):
+        async def embed_documents(self, texts: list[str]) -> Any:
+            self.batches.append(-1)
+            raise EmbeddingError()
+
+    embedder = Broken()
+    use_embedder(monkeypatch, embedder)
+    await run_task([committed_job])
+    assert len(embedder.batches) == tasks.MAX_RETRIES + 1
+    job, repo, embedded, total = await state(session_factory, committed_job)
+    assert (job.stage, job.error_code) == (JobStage.FAILED, "embedding_failed")
+    assert repo.status == RepoStatus.READY and embedded == 0 and total >= 8
+
+
+@pytest.mark.parametrize(
+    ("retry_after", "low", "high"),
+    [(0.2, 30, 35), (90, 90, 104), (1234.5, 1235, 1423), (86_400, 1800, 2070)],
+)
+def test_the_pause_follows_retry_after_within_bounds(
+    retry_after: float, low: int, high: int
+) -> None:
+    for _ in range(50):
+        assert low <= pause_seconds(retry_after) <= high
+
+
+# ---- importing again after an embedding failure ---------------------------------------------
+
+
+async def test_importing_a_parsed_repo_whose_embedding_failed_resumes_it(
+    client: AsyncClient, db_session: AsyncSession, enqueued: list[int]
+) -> None:
+    with mock_github():
+        first = await client.post("/api/v1/repos", json=URL, headers=HEADERS)
+    repo = await db_session.get(Repository, first.json()["repo_id"])
+    job = await db_session.get(IngestionJob, first.json()["job_id"])
+    assert repo is not None and job is not None
+    repo.status = RepoStatus.READY
+    job.stage, job.progress = JobStage.FAILED, 88
+    job.error_code, job.error = "embedding_failed", "Search could not be prepared."
+    await db_session.flush()
+
+    with mock_github():
+        again = await client.post("/api/v1/repos", json=URL, headers=HEADERS)
+    assert again.status_code == 200  # The repo is ready to browse; its job was queued again
+    await db_session.refresh(job)
+    await db_session.refresh(repo)
+    assert (job.stage, job.progress, job.error, job.error_code) == (
+        JobStage.EMBEDDING,
+        88,
+        None,
+        None,
+    )
+    assert repo.status == RepoStatus.READY  # Never taken away from the user
+    assert enqueued == [job.id, job.id]
+
+
+async def test_importing_a_finished_repo_still_returns_200_without_queueing(
+    client: AsyncClient, db_session: AsyncSession, enqueued: list[int]
+) -> None:
+    with mock_github():
+        first = await client.post("/api/v1/repos", json=URL, headers=HEADERS)
+    repo = await db_session.get(Repository, first.json()["repo_id"])
+    job = await db_session.get(IngestionJob, first.json()["job_id"])
+    assert repo is not None and job is not None
+    repo.status, job.stage, job.progress = RepoStatus.READY, JobStage.DONE, 100
+    await db_session.flush()
+    with mock_github():
+        again = await client.post("/api/v1/repos", json=URL, headers=HEADERS)
+    assert again.status_code == 200 and enqueued == [job.id]

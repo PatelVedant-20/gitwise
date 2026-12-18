@@ -1,7 +1,11 @@
-"""Runs the ingestion pipeline for one job: download, parse, chunk, graph.
+"""Runs the ingestion pipeline for one job: download, parse, chunk, graph, embed.
 
-The embedding and summarizing stages are no-ops until Phase 6; they stay in the stage list
-so the job and the progress bar already have their final shape.
+The repository becomes `ready` (browsable) as soon as parsing and the graph are stored.
+Embedding then runs on its own and can pause for hours when the free quota is used up; the
+job stays in the `embedding` stage with a waiting notice until it finishes (ADR-0012). A run
+that finds its job already in `embedding` skips the download and parse and carries on.
+The summarizing stage is a no-op until it is built; it stays in the list so the progress bar
+already has its final shape.
 """
 
 import logging
@@ -17,9 +21,17 @@ from app.core.config import Settings
 from app.models import IngestionJob, JobStage, Repository, RepoStatus
 from app.services.complexity import run_complexity_report
 from app.services.download import repo_snapshot
+from app.services.embedding_stage import embed_pending
+from app.services.embeddings import EmbeddingProvider
 from app.services.filters import FilterStats, SourceText, iter_source_files
 from app.services.graph import ImportRef, extract_imports
-from app.services.ingest_errors import IngestError, RetryableError, describe_failure
+from app.services.ingest_errors import (
+    EmbeddingStageError,
+    IngestError,
+    QuotaPaused,
+    RetryableError,
+    describe_failure,
+)
 from app.services.languages import grammar_for_path, language_for_path
 from app.services.parser import Chunk, chunk_file, parse_text
 from app.services.progress import JobEvent
@@ -29,7 +41,15 @@ from app.services.store import IndexWriter, clear_index, write_edges
 
 logger = logging.getLogger("app.ingestion")
 
-__all__ = ["IngestError", "RetryableError", "describe_failure", "fail_job", "process_job"]
+__all__ = [
+    "EmbeddingStageError",
+    "IngestError",
+    "QuotaPaused",
+    "RetryableError",
+    "describe_failure",
+    "fail_job",
+    "process_job",
+]
 
 MAX_ERROR_LENGTH = 500
 
@@ -39,8 +59,17 @@ DOWNLOAD_START = 5
 PARSE_START = 20
 PARSE_END = 80
 GRAPH = 85
-EMBEDDING = 90
+# Embedding fills the range from EMBED_START to EMBED_END as chunks are embedded. It starts
+# one above GRAPH so that progress rises with every event, including the stage change.
+EMBED_START = GRAPH + 1
+EMBED_END = 94
 SUMMARIZING = 95
+
+WAITING_CODE = "waiting_for_quota"
+WAITING_MESSAGE = (
+    "Waiting for the free AI quota to reset. You can browse the code now; "
+    "search will be ready automatically."
+)
 
 Publish = Callable[[JobEvent], Awaitable[None]]
 
@@ -66,6 +95,22 @@ class _Progress:
         await self._session.commit()  # Committed, so GET /jobs shows the same thing.
         await self._publish(JobEvent(stage=stage.value, progress=progress))
 
+    async def notice(self, code: str | None, message: str | None) -> None:
+        """Show (or clear) a message that is not a failure, such as "waiting for quota"."""
+        if self._job.error_code == code and self._job.error == message:
+            return
+        self._job.error_code = code
+        self._job.error = message
+        await self._session.commit()
+        await self._publish(
+            JobEvent(
+                stage=self._job.stage.value,
+                progress=self._job.progress,
+                error_code=code,
+                error=message,
+            )
+        )
+
 
 async def process_job(
     session: AsyncSession,
@@ -74,7 +119,9 @@ async def process_job(
     publish: Publish = _noop_publish,
     registry_cache: VersionCache | None = None,
     schedule_analysis: Callable[[int], Awaitable[object]] | None = None,
+    embedder: EmbeddingProvider | None = None,
 ) -> None:
+    """Run (or resume) one job. Raises QuotaPaused when embedding must wait for quota."""
     job = await session.get(IngestionJob, job_id)
     if job is None:
         logger.warning("job not found, dropping task", extra={"job_id": job_id})
@@ -84,6 +131,38 @@ async def process_job(
     repo = await session.get(Repository, job.repo_id)
     assert repo is not None  # Guaranteed by the foreign key.
 
+    # A job already past parsing has a complete index (the repository is `ready`): it only
+    # needs the later stages. Anything earlier starts clean, dropping partial rows.
+    resuming = job.stage in (JobStage.EMBEDDING, JobStage.SUMMARIZING) and (
+        repo.status == RepoStatus.READY
+    )
+    if resuming:
+        progress = _Progress(session, job, publish)
+        await progress.notice(None, None)  # No longer waiting.
+    else:
+        progress = await _index(
+            session, job, repo, settings, publish, registry_cache, schedule_analysis
+        )
+
+    await progress.set(JobStage.EMBEDDING, max(job.progress, EMBED_START))
+    await _embed(session, repo, progress, embedder, settings)
+    # The summary is generated here once it exists.
+    await progress.set(JobStage.SUMMARIZING, SUMMARIZING)
+
+    job.finished_at = datetime.now(UTC)
+    await progress.set(JobStage.DONE, 100)
+
+
+async def _index(
+    session: AsyncSession,
+    job: IngestionJob,
+    repo: Repository,
+    settings: Settings,
+    publish: Publish,
+    registry_cache: VersionCache | None,
+    schedule_analysis: Callable[[int], Awaitable[object]] | None,
+) -> _Progress:
+    """Download, parse and store the repository. Leaves it `ready` and browsable."""
     # A retry starts clean: drop whatever a previous attempt left behind.
     await clear_index(session, repo.id)
     job.stage = JobStage.QUEUED
@@ -106,25 +185,32 @@ async def process_job(
     logger.info(
         "repository indexed",
         extra={
-            "job_id": job_id,
+            "job_id": job.id,
             "files": writer.files_written,
             "chunks": writer.chunks_written,
             "edges": edges,
         },
     )
     repo.file_count = writer.files_written
-    await session.commit()
-
-    # Phase 6 fills these in: embeddings, then the AI summary.
-    await progress.set(JobStage.EMBEDDING, EMBEDDING)
-    await progress.set(JobStage.SUMMARIZING, SUMMARIZING)
-
-    job.finished_at = datetime.now(UTC)
     repo.status = RepoStatus.READY
-    repo.indexed_at = job.finished_at
-    await progress.set(JobStage.DONE, 100)
+    repo.indexed_at = datetime.now(UTC)
+    await session.commit()
+    # Browsing works from here. Moving to the embedding stage is committed with the status.
+    await progress.set(JobStage.EMBEDDING, EMBED_START)
 
-    # Housekeeping after success. A failure here must not turn a good index into a failed job.
+    await _housekeeping(session, repo, job.id, scan, registry_cache, schedule_analysis)
+    return progress
+
+
+async def _housekeeping(
+    session: AsyncSession,
+    repo: Repository,
+    job_id: int,
+    scan: ScanCollector,
+    registry_cache: VersionCache | None,
+    schedule_analysis: Callable[[int], Awaitable[object]] | None,
+) -> None:
+    """Reports and cleanup once the index is stored. A failure here must not fail the index."""
     try:
         await run_complexity_report(session, repo.id)
     except Exception:
@@ -146,6 +232,37 @@ async def process_job(
             await schedule_analysis(repo.id)
         except Exception:
             logger.warning("could not queue analysis", extra={"job_id": job_id}, exc_info=True)
+
+
+async def _embed(
+    session: AsyncSession,
+    repo: Repository,
+    progress: _Progress,
+    embedder: EmbeddingProvider | None,
+    settings: Settings,
+) -> None:
+    """Embed the chunks that have no vector yet, reporting progress after every batch."""
+    if embedder is None:
+        logger.info("embeddings are not configured, skipping", extra={"repo_id": repo.id})
+        return
+
+    async def on_batch(embedded: int, total: int) -> None:
+        fraction = embedded / total if total else 1.0
+        await progress.set(
+            JobStage.EMBEDDING, EMBED_START + int((EMBED_END - EMBED_START) * fraction)
+        )
+
+    try:
+        await embed_pending(
+            session, repo.id, embedder, batch_size=settings.embed_batch_size, on_batch=on_batch
+        )
+    except QuotaPaused:
+        # Everything embedded so far is saved. Tell the user why nothing moves for a while.
+        await progress.notice(WAITING_CODE, WAITING_MESSAGE)
+        raise
+    except EmbeddingStageError:
+        await session.rollback()
+        raise
 
 
 async def _index_files(
@@ -207,7 +324,9 @@ async def fail_job(
     job.error = message[:MAX_ERROR_LENGTH]
     job.finished_at = datetime.now(UTC)
     repo = await session.get(Repository, job.repo_id)
-    if repo is not None:
+    # A repository that was already parsed stays `ready`: only its search failed, and the
+    # code can still be browsed (ADR-0012).
+    if repo is not None and repo.status != RepoStatus.READY:
         repo.status = RepoStatus.FAILED
     await session.commit()
     await publish(JobEvent(stage="failed", progress=job.progress, error_code=code, error=job.error))

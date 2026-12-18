@@ -172,3 +172,16 @@ async def test_a_failed_wait_budget_can_be_retried_later_and_succeeds(
         await throttle.acquire("p")
     clock.now += caught.value.retry_after + 0.01
     await throttle.acquire("p")
+
+
+async def test_a_call_can_cost_several_requests(redis_client: aioredis.Redis) -> None:
+    """An embedding batch of N texts is charged N requests."""
+    clock = Clock()
+    throttle = make(redis_client, clock, p=ProviderLimits(rpm=10, rpd=15))
+    await throttle.acquire("p", requests=6)
+    with pytest.raises(ThrottleError) as caught:
+        await throttle.acquire("p", requests=6)  # 4 minute-requests are left, and 9 daily ones
+    assert caught.value.retry_after == pytest.approx(12.0, abs=0.1)  # 2 more at 10 per minute
+    await throttle.acquire("p", requests=4)
+    with pytest.raises(ThrottleError):
+        await throttle.acquire("p")
