@@ -28,7 +28,10 @@ celery_app.conf.update(
     worker_prefetch_multiplier=1,
     task_default_queue=INGEST_QUEUE,
     task_queues={INGEST_QUEUE: {}, ANALYSIS_QUEUE: {}},
-    task_routes={"ingest_repo": {"queue": INGEST_QUEUE}},
+    task_routes={
+        "ingest_repo": {"queue": INGEST_QUEUE},
+        "analyze_repo": {"queue": ANALYSIS_QUEUE},
+    },
     broker_connection_retry_on_startup=True,
     # Redis redelivers unacknowledged tasks after this long. It must exceed the longest task.
     broker_transport_options={"visibility_timeout": 3600},

@@ -7,7 +7,11 @@ from app.schemas.common import ErrorResponse
 _DESCRIPTIONS = {
     401: "Missing or invalid session token (`unauthorized`).",
     404: "Not found (`not_found`, `repo_not_found`).",
-    422: "Validation failed (`validation_error`, `repo_too_large`, `repo_empty`).",
+    409: "Conflict (`analysis_in_progress`, `repo_not_ready`).",
+    422: (
+        "Validation failed (`validation_error`, `invalid_path`, `invalid_expand`, "
+        "`repo_too_large`, `repo_empty`)."
+    ),
     429: "Rate limit or daily quota reached (`rate_limited`, `quota_exceeded`).",
     403: "Not allowed (`repo_private`).",
     502: "GitHub failed (`github_unavailable`).",

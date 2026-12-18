@@ -46,6 +46,10 @@ class Settings(BaseSettings):
     # Requests per user per minute.
     import_rate_limit: int = 5
     chat_rate_limit: int = 20
+    # Requests per user per minute, shared by the tree, file, graph and analysis reads.
+    read_rate_limit: int = 120
+    # Analysis re-runs per user per hour: each one calls GitHub.
+    analysis_rate_limit: int = 5
 
     @field_validator("cors_origins", mode="before")
     @classmethod

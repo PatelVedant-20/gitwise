@@ -209,6 +209,18 @@ async def get_repo(session: AsyncSession, user: User, repo_id: int) -> Repositor
     return repo
 
 
+async def get_linked_repo(session: AsyncSession, user: User, repo_id: int) -> Repository:
+    """A repo the user imported. Reading a public repo someone else indexed is not enough."""
+    repo = await session.scalar(
+        select(Repository)
+        .join(UserRepo, UserRepo.repo_id == Repository.id)
+        .where(Repository.id == repo_id, UserRepo.user_id == user.id)
+    )
+    if repo is None:
+        raise _not_found("Repository")
+    return repo
+
+
 async def get_job(session: AsyncSession, user: User, job_id: int) -> IngestionJob:
     job = await session.scalar(
         select(IngestionJob)

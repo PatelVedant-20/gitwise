@@ -249,6 +249,20 @@ def _symbol_chunks(grammar: str, tree: Tree, lines: list[str]) -> list[Chunk]:
     return [chunk for segment in segments for chunk in _to_chunks(lines, segment)]
 
 
+def uncovered_lines(text: str, chunks: list[Chunk]) -> list[tuple[int, str]]:
+    """(line, text) for every line with code that no chunk holds. Lines are 1-based.
+
+    Chunks leave out blank lines and runs of lone brackets (a class's closing brace), which
+    would only be noise to search. They are returned here so the whole file can be shown.
+    """
+    lines = split_lines(text)
+    covered = [False] * len(lines)
+    for chunk in chunks:
+        for row in range(max(chunk.start_line - 1, 0), min(chunk.end_line, len(lines))):
+            covered[row] = True
+    return [(row + 1, line) for row, line in enumerate(lines) if not covered[row] and line.strip()]
+
+
 # ---- windows and splitting -------------------------------------------------------------
 
 

@@ -67,3 +67,18 @@ def temp_dirs(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
 
     monkeypatch.setattr(download.tempfile, "mkdtemp", spy)
     return created
+
+
+@pytest.fixture(autouse=True)
+def analysis_queue(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Collects the repo ids the ingest task schedules analyses for, instead of publishing.
+
+    Autouse: no test in this folder may put a message on the real broker.
+    """
+    repo_ids: list[int] = []
+
+    async def record(repo_id: int) -> None:
+        repo_ids.append(repo_id)
+
+    monkeypatch.setattr("app.workers.tasks.enqueue_analysis", record)
+    return repo_ids

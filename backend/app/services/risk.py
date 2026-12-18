@@ -22,8 +22,8 @@ from app.analysis.manifests import (
 from app.analysis.registry import Package, RegistryClient, normalize
 from app.analysis.secrets import scan_text
 from app.analysis.untested import find_untested_folders
-from app.models import AnalysisKind, FileNode
-from app.schemas.analysis import DependencyStatus, RiskReport, SecretFinding
+from app.models import Analysis, AnalysisKind, FileNode
+from app.schemas.analysis import DependencyStatus, RiskReport, SecretFinding, UntestedFolder
 from app.services.analysis_store import save_analysis
 
 logger = logging.getLogger("app.risk")
@@ -81,12 +81,10 @@ def _status(dependency: Dependency, latest: str | None) -> DependencyStatus:
     )
 
 
-async def assess_dependencies(
-    registry: RegistryClient, manifests: dict[str, str]
+async def assess(
+    registry: RegistryClient, dependencies: list[Dependency]
 ) -> list[DependencyStatus]:
-    """Every declared dependency with its status, outdated ones first. Never raises."""
-    dependencies = [d for path, text in manifests.items() for d in parse_manifest(path, text)]
-
+    """Every dependency with its status, outdated ones first. Never raises."""
     # Only pinned requirements can be behind, so only those are looked up.
     wanted: list[Package] = []
     for dependency in dependencies:
@@ -107,17 +105,18 @@ async def assess_dependencies(
     return statuses
 
 
+async def assess_dependencies(
+    registry: RegistryClient, manifests: dict[str, str]
+) -> list[DependencyStatus]:
+    """Parse the manifests and assess what they declare."""
+    dependencies = [d for path, text in manifests.items() for d in parse_manifest(path, text)]
+    return await assess(registry, dependencies)
+
+
 async def build_risk_report(
     session: AsyncSession, repo_id: int, scan: ScanCollector, registry: RegistryClient
 ) -> RiskReport:
-    rows = (
-        await session.execute(
-            select(FileNode.path, FileNode.language, FileNode.loc).where(
-                FileNode.repo_id == repo_id
-            )
-        )
-    ).all()
-    untested = find_untested_folders((path, language, loc) for path, language, loc in rows)
+    untested = await _untested(session, repo_id)
     dependencies = await assess_dependencies(registry, scan.manifests)
     return RiskReport(
         dependencies=dependencies[:MAX_DEPENDENCIES],
@@ -128,6 +127,55 @@ async def build_risk_report(
         secrets=scan.secrets,
         secrets_total=scan.secrets_total,
     )
+
+
+async def _untested(session: AsyncSession, repo_id: int) -> list[UntestedFolder]:
+    rows = (
+        await session.execute(
+            select(FileNode.path, FileNode.language, FileNode.loc).where(
+                FileNode.repo_id == repo_id
+            )
+        )
+    ).all()
+    return find_untested_folders((path, language, loc) for path, language, loc in rows)
+
+
+async def refresh_risk_report(
+    session: AsyncSession, repo_id: int, registry: RegistryClient
+) -> RiskReport | None:
+    """Re-check the stored dependencies against the registries and recompute untested folders.
+
+    Secrets and the manifests were read from files that are gone, so those are kept as they
+    were. Returns None if the repository has no risk report yet.
+    """
+    stored_findings = await session.scalar(
+        select(Analysis.findings).where(
+            Analysis.repo_id == repo_id, Analysis.kind == AnalysisKind.RISK
+        )
+    )
+    if stored_findings is None:
+        return None
+    stored = RiskReport.model_validate(stored_findings)
+    dependencies = await assess(
+        registry,
+        [
+            Dependency(d.name, d.ecosystem, d.manifest, d.spec, d.declared)
+            for d in stored.dependencies
+        ],
+    )
+    untested = await _untested(session, repo_id)
+    report = stored.model_copy(
+        update={
+            "dependencies": dependencies,
+            "dependencies_total": max(stored.dependencies_total, len(dependencies)),
+            "outdated_total": sum(1 for d in dependencies if d.status == "outdated"),
+            "untested_folders": untested,
+            "untested_total": len(untested),
+        }
+    )
+    await save_analysis(session, repo_id, AnalysisKind.RISK, report)
+    await session.commit()
+    return report
 
 
 async def run_risk_report(

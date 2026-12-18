@@ -1,4 +1,7 @@
+from typing import Any
+
 from sqlalchemy import ForeignKey, Identity, Integer, String, Text, UniqueConstraint, text
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -19,3 +22,6 @@ class FileNode(Base):
     complexity: Mapped[int | None] = mapped_column(Integer)
     # Number of commits touching the file in the last 6 months.
     churn: Mapped[int | None] = mapped_column(Integer)
+    # Lines with code that no chunk holds (a class's closing brace), as [[line, text], ...].
+    # Chunks plus these rebuild the file. Null when every line is in a chunk.
+    uncovered: Mapped[list[list[Any]] | None] = mapped_column(JSONB(none_as_null=True))

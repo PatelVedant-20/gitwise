@@ -73,6 +73,7 @@ async def process_job(
     settings: Settings,
     publish: Publish = _noop_publish,
     registry_cache: VersionCache | None = None,
+    schedule_analysis: Callable[[int], Awaitable[object]] | None = None,
 ) -> None:
     job = await session.get(IngestionJob, job_id)
     if job is None:
@@ -140,6 +141,11 @@ async def process_job(
     except Exception:
         await session.rollback()
         logger.warning("pruning failed", extra={"job_id": job_id}, exc_info=True)
+    if schedule_analysis is not None:
+        try:
+            await schedule_analysis(repo.id)
+        except Exception:
+            logger.warning("could not queue analysis", extra={"job_id": job_id}, exc_info=True)
 
 
 async def _index_files(

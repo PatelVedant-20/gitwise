@@ -14,7 +14,7 @@ from app.models import User
 from app.services.github import GitHubClient
 from app.services.job_events import SessionMaker
 from app.services.users import get_or_create_user
-from app.workers.queue import EnqueueIngest, enqueue_ingest
+from app.workers.queue import EnqueueAnalysis, EnqueueIngest, enqueue_analysis, enqueue_ingest
 
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 DbSession = Annotated[AsyncSession, Depends(get_db)]
@@ -52,6 +52,14 @@ def get_enqueue_ingest() -> EnqueueIngest:
 
 
 EnqueueDep = Annotated[EnqueueIngest, Depends(get_enqueue_ingest)]
+
+
+def get_enqueue_analysis() -> EnqueueAnalysis:
+    """Publishes analysis tasks. Tests override this to record calls instead."""
+    return enqueue_analysis
+
+
+EnqueueAnalysisDep = Annotated[EnqueueAnalysis, Depends(get_enqueue_analysis)]
 
 
 # auto_error=False so a missing header gets our error body instead of FastAPI's default.
