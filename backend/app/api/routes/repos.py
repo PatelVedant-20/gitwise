@@ -1,10 +1,13 @@
-from fastapi import APIRouter, Depends, Response
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Query, Response
 
 from app.api.deps import CurrentUser, DbSession, EnqueueDep, GitHubDep, RedisDep, SettingsDep
 from app.api.responses import error_responses
 from app.core.config import get_settings
 from app.core.rate_limit import consume_import_quota, rate_limit
 from app.models import RepoStatus
+from app.schemas.common import Page
 from app.schemas.repo import ImportResponse, RepoCreate, RepoOut
 from app.services import repos as repos_service
 
@@ -42,3 +45,26 @@ async def import_repo(
     return ImportResponse(
         job_id=result.job.id, repo_id=result.repo.id, repo=RepoOut.model_validate(result.repo)
     )
+
+
+@router.get("", response_model=Page[RepoOut], responses=error_responses(401, 422))
+async def list_repos(
+    user: CurrentUser,
+    session: DbSession,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> Page[RepoOut]:
+    """The signed-in user's repos, newest first."""
+    repos, total = await repos_service.list_repos(session, user, limit, offset)
+    return Page(
+        items=[RepoOut.model_validate(repo) for repo in repos],
+        total=total,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get("/{repo_id}", response_model=RepoOut, responses=error_responses(401, 404, 422))
+async def get_repo(repo_id: int, user: CurrentUser, session: DbSession) -> RepoOut:
+    repo = await repos_service.get_repo(session, user, repo_id)
+    return RepoOut.model_validate(repo)
