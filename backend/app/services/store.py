@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import CodeChunk, DependencyEdge, FileNode
 from app.services.filters import SourceText
 from app.services.graph import ImportRef, PathIndex, resolve_imports
-from app.services.parser import Chunk
+from app.services.parser import Chunk, uncovered_lines
 
 logger = logging.getLogger("app.store")
 
@@ -57,6 +57,7 @@ class IndexWriter:
                     "language": language,
                     "loc": source.loc,
                     "complexity": complexity,
+                    "uncovered": _uncovered_json(source.text, chunks),
                 },
                 chunks=chunks,
             )
@@ -107,6 +108,15 @@ class IndexWriter:
         self._pending = []
         self._pending_chunks = 0
         await self.session.commit()
+
+
+MAX_UNCOVERED = 20_000
+
+
+def _uncovered_json(text: str, chunks: list[Chunk]) -> list[list[object]] | None:
+    """The uncovered lines as JSON, or None if the chunks hold every line."""
+    found = uncovered_lines(text, chunks)[:MAX_UNCOVERED]
+    return [[number, line] for number, line in found] or None
 
 
 def _batches[T](items: Iterator[T], size: int) -> Iterator[list[T]]:

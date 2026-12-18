@@ -116,6 +116,20 @@ async def test_sample_repo_is_indexed_end_to_end(
 
 
 @respx.mock
+async def test_lines_that_no_chunk_holds_are_stored_so_files_can_be_shown_whole(
+    committed_job: int, session_factory: async_sessionmaker[AsyncSession], sample_zip: bytes
+) -> None:
+    respx.get(ZIP_URL).respond(content=sample_zip)
+    _, repo = await run_pipeline(session_factory, committed_job)
+    async with session_factory() as session:
+        nodes = {n.path: n for n in await session.scalars(select(FileNode)) if n.repo_id == repo.id}
+    # The closing brace of a class is in no chunk, so it is kept separately.
+    assert nodes["web/api.ts"].uncovered == [[18, "}"]]
+    assert nodes["app/service.py"].uncovered is None  # Every line is in a chunk
+    assert nodes["README.md"].uncovered is None
+
+
+@respx.mock
 async def test_noise_never_reaches_the_database(
     committed_job: int, session_factory: async_sessionmaker[AsyncSession], sample_zip: bytes
 ) -> None:
