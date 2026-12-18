@@ -20,5 +20,5 @@
 
 ## Consequences
 - Every user has their own dashboard entry for a shared repo, and the 409 `import_in_progress` case is gone.
-- Deleting a user removes only their links. A repo with no links and no one reading it is not cleaned up yet; pruning old commits is covered in ADR-0009.
+- Deleting a user removes only their links. A repo with no links and no one reading it is not cleaned up yet; pruning old commits is covered in ADR-0010.
 - Repo ids are sequential, so any signed-in user can read any `ready` repo by id. Acceptable because the data is public.
