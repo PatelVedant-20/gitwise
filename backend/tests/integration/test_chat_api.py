@@ -48,6 +48,8 @@ ANSWER = (
     "It checks the password [app/module.py:L1-L1]. "
     "Another claim [app/module.py:L40-L50] and a made-up file [nope.py:L1-L1]."
 )
+# What is stored once the invented citations are removed (the first one is real).
+CLEANED = "It checks the password [app/module.py:L1-L1]. Another claim and a made-up file."
 ME = auth_headers(github_id=701, login="me")
 OTHER = auth_headers(github_id=702, login="other")
 
@@ -171,7 +173,9 @@ async def test_the_answer_streams_as_token_citations_done_in_order(
     names = [name for name, _ in got]
     assert names[-2:] == ["citations", "done"] and set(names[:-2]) == {"token"}
     assert len(names) > 4  # Streamed in pieces, not in one lump
+    # The client saw the raw text stream; `done` carries the checked text to replace it with.
     assert "".join(data["text"] for name, data in got if name == "token") == ANSWER
+    assert got[-1][1]["content"] == CLEANED
 
     # Only the range the model was shown is cited; the invented ones are not.
     assert got[-2][1] == {"citations": [{"path": "app/module.py", "start_line": 1, "end_line": 1}]}
@@ -194,7 +198,7 @@ async def test_the_question_and_the_answer_are_saved(client: AsyncClient, world:
     assert [m.role.value for m in messages] == ["user", "assistant"]
     user_message, answer = messages
     assert user_message.content == "How is the password checked?"
-    assert answer.id == done["message_id"] and answer.content == ANSWER
+    assert answer.id == done["message_id"] and answer.content == CLEANED
     assert answer.citations == [{"path": "app/module.py", "start_line": 1, "end_line": 1}]
     assert (answer.model, answer.tokens_in, answer.tokens_out) == (PRIMARY, 120, 30)
     assert chat is not None and chat.user_id == world.me and chat.repo_id == world.repo_id
@@ -237,7 +241,7 @@ async def test_a_session_id_continues_the_conversation_with_its_history(
 
     messages = world.completer.calls[1]["messages"]  # The second request
     assert [m["role"] for m in messages] == ["system", "user", "assistant", "user"]
-    assert messages[1]["content"] == "first question" and messages[2]["content"] == ANSWER
+    assert messages[1]["content"] == "first question" and messages[2]["content"] == CLEANED
     assert "Question: second question" in messages[3]["content"]
 
 
@@ -465,20 +469,15 @@ async def test_a_slow_start_is_covered_by_heartbeats(world: World) -> None:
     assert chunks[-1].startswith("event: done")
 
 
-# ---- citations seam --------------------
+async def test_the_dropped_citation_count_is_logged_once_per_answer(
+    client: AsyncClient, world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    import logging
 
-
-def test_only_citations_inside_a_shown_range_are_kept() -> None:
-    from app.services.prompts import IncludedChunk
-
-    shown = [IncludedChunk(1, "a.py", 10, 40), IncludedChunk(2, "b.py", 1, 5)]
-    answer = (
-        "[a.py:L10-L40] [a.py:L12-L20] [a.py:L5-L12] [a.py:L30-L50] "
-        "[b.py:L1-L5] [c.py:L1-L2] [a.py:L9-L3] [a.py:L12-L20]"
-    )
-    got = chat_service.citations_for(answer, shown)
-    assert [(c.path, c.start_line, c.end_line) for c in got] == [
-        ("a.py", 10, 40),
-        ("a.py", 12, 20),
-        ("b.py", 1, 5),
-    ]
+    with caplog.at_level(logging.INFO, logger="app.chat"):
+        await ask(client, world.repo_id)
+    lines = [r for r in caplog.records if r.getMessage() == "citations checked"]
+    assert len(lines) == 1
+    record = lines[0]
+    assert (record.found, record.valid, record.dropped) == (3, 1, 2)  # type: ignore[attr-defined]
+    assert record.repo_id == world.repo_id  # type: ignore[attr-defined]

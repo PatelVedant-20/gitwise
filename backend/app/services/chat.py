@@ -15,7 +15,6 @@ point. Lines starting with `:` are heartbeats and are ignored by clients.
 import asyncio
 import json
 import logging
-import re
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable
 from contextlib import aclosing
 from dataclasses import dataclass
@@ -29,20 +28,19 @@ from app.core.errors import AppError
 from app.models import ChatMessage, ChatSession, MessageRole, RepoSummary, User
 from app.models.repository import RepoStatus
 from app.schemas.chat import (
-    CitationOut,
     CitationsEvent,
     DoneEvent,
     ErrorEvent,
     TokenEvent,
 )
 from app.services import repos as repos_service
+from app.services.citations import process_citations
 from app.services.embeddings import EmbeddingProvider
 from app.services.job_events import SessionMaker
 from app.services.llm import LLMClient, LLMStream
 from app.services.prompts import (
     BuiltPrompt,
     HistoryTurn,
-    IncludedChunk,
     PromptBudget,
     RepoRef,
     build_chat_prompt,
@@ -143,25 +141,6 @@ def heartbeat() -> str:
 
 def error_event(code: str, message: str) -> str:
     return format_event("error", ErrorEvent(code=code, message=message))
-
-
-# ---- citations (the strict first version; services/citations.py replaces it) ----------------
-
-_CITATION = re.compile(r"\[([^\]\[\n:]+):L(\d+)-L(\d+)\]")
-
-
-def citations_for(answer: str, included: list[IncludedChunk]) -> list[CitationOut]:
-    """Citations in the answer that lie inside a range the model was actually shown."""
-    found: dict[tuple[str, int, int], CitationOut] = {}
-    for match in _CITATION.finditer(answer):
-        path, start, end = match.group(1), int(match.group(2)), int(match.group(3))
-        if start > end:
-            continue
-        if any(c.path == path and c.start_line <= start and end <= c.end_line for c in included):
-            found.setdefault(
-                (path, start, end), CitationOut(path=path, start_line=start, end_line=end)
-            )
-    return list(found.values())
 
 
 # ---- the stream -----------------------------------------------------------------------------
@@ -289,14 +268,24 @@ async def stream_chat(
         answer = "".join(parts)
         if not answer.strip():
             raise AppError("llm_unavailable", "The AI assistant is not available right now.", 503)
-        citations = citations_for(answer, prompt.included)
+        checked = process_citations(answer, prompt.included)
+        citations = checked.citations
+        logger.info(
+            "citations checked",
+            extra={
+                "repo_id": start.repo_id,
+                "found": checked.found,
+                "valid": checked.found - checked.dropped,
+                "dropped": checked.dropped,
+            },
+        )
         usage = stream.usage
         model = stream.model or ""
         async with maker() as session:
             saved = ChatMessage(
                 session_id=start.session_id,
                 role=MessageRole.ASSISTANT,
-                content=answer,
+                content=checked.text,
                 citations=[c.model_dump() for c in citations],
                 model=model,
                 tokens_in=usage.tokens_in,
@@ -311,6 +300,7 @@ async def stream_chat(
             DoneEvent(
                 session_id=start.session_id,
                 message_id=message_id,
+                content=checked.text,
                 model=model,
                 tokens_in=usage.tokens_in,
                 tokens_out=usage.tokens_out,
