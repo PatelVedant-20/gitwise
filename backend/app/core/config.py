@@ -31,6 +31,9 @@ class Settings(BaseSettings):
 
     max_repo_size_mb: int = 50
     max_repo_files: int = 5000
+    # Cap on the downloaded archive and on the bytes written when it is extracted.
+    # Larger than MAX_REPO_SIZE_MB because GitHub reports the compressed git size.
+    max_extracted_mb: int = 200
 
     # Imports per user per UTC day.
     daily_import_quota: int = 10
