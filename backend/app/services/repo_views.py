@@ -12,14 +12,14 @@ from pydantic import BaseModel, ValidationError
 from redis.asyncio import Redis
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
 
 from app.analysis.file_text import InvalidPath, validate_repo_path
-from app.analysis.graph_view import GraphFile, GraphImport, build_graph
+from app.analysis.graph_view import build_graph
 from app.analysis.repo_tree import TreeFile, build_tree
 from app.core.errors import AppError
-from app.models import Analysis, AnalysisKind, DependencyEdge, FileNode, RepoSummary, User
+from app.models import Analysis, AnalysisKind, FileNode, RepoSummary, User
 from app.schemas.analysis import CommitInsights, ComplexityReport, HotspotReport, RiskReport
+from app.schemas.architecture import ArchitectureOut
 from app.schemas.views import (
     AnalysisOut,
     FileOut,
@@ -31,7 +31,9 @@ from app.schemas.views import (
 )
 from app.services import repos as repos_service
 from app.services.analysis_run import read_run_state
+from app.services.architecture import compute_architecture, load_stored
 from app.services.files import read_file_text
+from app.services.graph_data import load_graph_inputs
 
 logger = logging.getLogger("app.repo_views")
 
@@ -97,29 +99,7 @@ async def get_graph(
             except InvalidPath as exc:
                 raise invalid_path(exc) from None
 
-    files = [
-        GraphFile(path, language, loc, complexity)
-        for path, language, loc, complexity in (
-            await session.execute(
-                select(FileNode.path, FileNode.language, FileNode.loc, FileNode.complexity).where(
-                    FileNode.repo_id == repo.id
-                )
-            )
-        ).all()
-    ]
-    source, target = aliased(FileNode), aliased(FileNode)
-    imports = [
-        GraphImport(from_path, to_path, package)
-        for from_path, to_path, package in (
-            await session.execute(
-                select(source.path, target.path, DependencyEdge.external_pkg)
-                .select_from(DependencyEdge)
-                .join(source, source.id == DependencyEdge.source_id)
-                .outerjoin(target, target.id == DependencyEdge.target_id)
-                .where(source.repo_id == repo.id)
-            )
-        ).all()
-    ]
+    files, imports = await load_graph_inputs(session, repo.id)
     return build_graph(
         files, imports, depth=depth, expand=expand, include_external=include_external
     )
@@ -188,3 +168,16 @@ async def get_summary(session: AsyncSession, user: User, repo_id: int) -> Summar
         run_steps=steps,
         generated_at=row.created_at,
     )
+
+
+async def get_architecture(session: AsyncSession, user: User, repo_id: int) -> ArchitectureOut:
+    """The stored architecture, or the plain one computed now if none is stored."""
+    repo = await repos_service.get_repo(session, user, repo_id)
+    stored = await load_stored(session, repo.id)
+    if stored is not None:
+        architecture, generated_at = stored
+        return ArchitectureOut(
+            repo_id=repo.id, generated_at=generated_at, **architecture.model_dump()
+        )
+    computed = await compute_architecture(session, repo.id)
+    return ArchitectureOut(repo_id=repo.id, generated_at=None, **computed.model_dump())

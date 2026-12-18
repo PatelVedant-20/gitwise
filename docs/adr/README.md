@@ -16,5 +16,6 @@
 | [0012](0012-resumable-embedding-and-repo-readiness.md) | Embedding is a resumable stage, and `ready` means browsable | Accepted |
 | [0013](0013-local-cross-encoder-reranking.md) | Rerank search results with a local cross-encoder, as an opt-in extra | Accepted |
 | [0014](0014-repository-summary-facts-from-manifests-prose-from-model.md) | The repository summary takes its facts from manifests and only its prose from the model | Accepted |
+| [0015](0015-architecture-overview-structure-from-graph-labels-from-model.md) | The architecture overview takes its structure from the dependency graph and only its labels from a model | Accepted |
 
 New ADRs copy the template in any existing file and take the next number.

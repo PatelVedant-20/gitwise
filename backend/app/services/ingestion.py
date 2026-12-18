@@ -4,8 +4,9 @@ The repository becomes `ready` (browsable) as soon as parsing and the graph are 
 Embedding then runs on its own and can pause for hours when the free quota is used up; the
 job stays in the `embedding` stage with a waiting notice until it finishes (ADR-0012). A run
 that finds its job already in `embedding` skips the download and parse and carries on.
-The summarizing stage stores the stack and run steps (read from manifests) and asks the model
-for a short overview. It never fails the job: without a model the overview is just missing.
+The summarizing stage stores the stack and run steps (read from manifests), asks the model for
+a short overview, and builds the architecture groups with model-written labels. It never
+fails the job: without a model the overview is just missing.
 """
 
 import logging
@@ -19,6 +20,7 @@ from app.analysis.complexity import measure_file
 from app.analysis.registry import VersionCache, registry_client
 from app.core.config import Settings
 from app.models import IngestionJob, JobStage, Repository, RepoStatus
+from app.services.architecture import generate_architecture
 from app.services.complexity import run_complexity_report
 from app.services.download import repo_snapshot
 from app.services.embedding_stage import embed_pending
@@ -160,18 +162,26 @@ async def process_job(
 async def _summarize(
     session: AsyncSession, repo: Repository, llm: LLMClient | None, settings: Settings
 ) -> None:
-    """Write the overview. A problem here is logged and leaves the summary missing; it must
-    never fail an index that is otherwise complete."""
+    """Write the overview and the architecture. A problem in either is logged and leaves that
+    part missing (or plainly labelled); it must never fail an index that is otherwise
+    complete, and one failing must not stop the other."""
     repo_id = repo.id  # Read now: after a rollback the row would have to be reloaded
     ref = RepoRef(repo.owner, repo.name, repo.commit_sha)
-    try:
-        await generate_summary(session, repo_id, ref, llm, settings)
-    except Exception:
-        logger.warning("summary stage failed", extra={"repo_id": repo_id}, exc_info=True)
+    steps: dict[str, Callable[[], Awaitable[object]]] = {
+        "summary": lambda: generate_summary(session, repo_id, ref, llm, settings),
+        "architecture": lambda: generate_architecture(session, repo_id, ref, llm),
+    }
+    for name, step in steps.items():
         try:
-            await session.rollback()
+            await step()
         except Exception:
-            logger.warning("rollback after a summary failure failed", extra={"repo_id": repo_id})
+            logger.warning(
+                "summary stage step failed", extra={"repo_id": repo_id, "step": name}, exc_info=True
+            )
+            try:
+                await session.rollback()
+            except Exception:
+                logger.warning("rollback failed", extra={"repo_id": repo_id, "step": name})
 
 
 async def _index(
