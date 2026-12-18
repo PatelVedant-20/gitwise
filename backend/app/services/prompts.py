@@ -13,6 +13,7 @@ claim comes from. Two things make that safe.
   checked against it (services/citations.py).
 """
 
+import logging
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -21,16 +22,22 @@ from app.services.llm import Message
 from app.services.retrieval import ChunkHit
 from app.services.tokens import estimate_tokens
 
+logger = logging.getLogger("app.prompts")
+
 SYSTEM_PROMPT = """\
 You are GitWise, an assistant that answers questions about one GitHub repository. You are \
 given excerpts of its code and must answer from them.
 
+Every excerpt line starts with its line number in the file, then " | ", then the code. The \
+number is not part of the code.
+
 Rules:
 1. Answer only from the excerpts in the user message. Do not use outside knowledge about \
 this repository.
-2. Cite every claim about the code as [path:Lstart-Lend]. Copy the path and the line range \
-exactly as written in the header of an excerpt (### path:Lstart-Lend). Put the citation \
-right after the claim it supports.
+2. Cite every claim about the code as [path:Lstart-Lend]. Use the path from the header of \
+the excerpt (### path:Lstart-Lend) and the line numbers printed at the start of the excerpt \
+lines. Never count lines yourself: read the numbers. Cite the smallest range that supports \
+the claim, and put the citation right after the claim. A single line is [path:L12-L12].
 3. If the excerpts do not contain the answer, say so plainly and suggest where in the \
 repository to look (a folder or a file name). Do not guess.
 4. Never invent file paths, function names, classes or line numbers. Mention only names \
@@ -132,10 +139,25 @@ def _fence_for(content: str) -> str:
     return "`" * max(3, longest + 1)
 
 
-def _render_chunk(path: str, start: int, end: int, content: str) -> str:
-    body = _neutralize(content).rstrip("\n")
+def _body_lines(content: str) -> list[str]:
+    """The lines of a chunk. Trailing blank lines are not shown, so they cannot be cited."""
+    return content.rstrip("\n").split("\n")
+
+
+def _numbered(start: int, lines: list[str]) -> str:
+    """Each line prefixed with its real, 1-based line number in the file, right-aligned."""
+    width = len(str(start + len(lines) - 1))
+    return "\n".join(
+        f"{start + i:>{width}} | {line.rstrip(chr(13))}".rstrip() for i, line in enumerate(lines)
+    )
+
+
+def _render_chunk(path: str, start: int, lines: list[str]) -> tuple[str, int]:
+    """The excerpt text and the last line it shows. The header range is the lines printed."""
+    end = start + len(lines) - 1
+    body = _neutralize(_numbered(start, lines))
     fence = _fence_for(body)
-    return f"{chunk_header(path, start, end)}\n{fence}\n{body}\n{fence}"
+    return f"{chunk_header(path, start, end)}\n{fence}\n{body}\n{fence}", end
 
 
 def _cut_chars(text: str, limit: int) -> str:
@@ -149,10 +171,9 @@ def _cut_chars(text: str, limit: int) -> str:
 def _fit_chunk(hit: ChunkHit, token_limit: int) -> tuple[str, IncludedChunk] | None:
     """The chunk cut at a line boundary to fit `token_limit`, with a header that states the
     lines actually kept. None if not even one line fits."""
-    lines = hit.content.rstrip("\n").split("\n")
+    lines = _body_lines(hit.content)
     for keep in range(len(lines), 0, -1):
-        end = hit.start_line + keep - 1
-        rendered = _render_chunk(hit.path, hit.start_line, end, "\n".join(lines[:keep]))
+        rendered, end = _render_chunk(hit.path, hit.start_line, lines[:keep])
         if estimate_tokens(rendered) <= token_limit:
             return rendered, IncludedChunk(
                 hit.chunk_id, hit.path, hit.start_line, end, truncated=keep < len(lines)
@@ -249,11 +270,23 @@ def build_chat_prompt(
     used = 0
     dropped = 0
     for hit in chunks:
-        text = _render_chunk(hit.path, hit.start_line, hit.end_line, hit.content)
+        lines = _body_lines(hit.content)
+        text, shown_end = _render_chunk(hit.path, hit.start_line, lines)
+        if shown_end != hit.end_line:
+            # The text does not have the number of lines its range says. Trust the text: the
+            # header and the citable range must describe exactly what is printed.
+            logger.warning(
+                "chunk text and line range disagree",
+                extra={
+                    "chunk_id": hit.chunk_id,
+                    "stated_end": hit.end_line,
+                    "shown_end": shown_end,
+                },
+            )
         cost = estimate_tokens(text) + 1
         if used + cost <= excerpt_space:
             rendered.append(text)
-            included.append(IncludedChunk(hit.chunk_id, hit.path, hit.start_line, hit.end_line))
+            included.append(IncludedChunk(hit.chunk_id, hit.path, hit.start_line, shown_end))
             used += cost
         elif not included:
             fitted = _fit_chunk(hit, excerpt_space - 1)

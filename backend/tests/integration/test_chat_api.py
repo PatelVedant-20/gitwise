@@ -211,7 +211,9 @@ async def test_the_prompt_the_model_gets_has_the_question_and_the_found_code(
     await ask(client, world.repo_id, "verify_password")
     messages = world.completer.calls[0]["messages"]
     assert [m["role"] for m in messages] == ["system", "user"]
-    assert "### app/module.py:L1-L1" in messages[1]["content"]
+    # The seeded chunk says lines 1-1 but holds two lines; the prompt follows the text.
+    assert "### app/module.py:L1-L2" in messages[1]["content"]
+    assert "1 | def verify_password(password, hashed):" in messages[1]["content"]
     assert "Question: verify_password" in messages[1]["content"]
     assert world.embedder.queries == ["verify_password"]  # The question is embedded as a query
 
@@ -385,7 +387,7 @@ async def test_when_the_embedding_quota_is_out_the_question_is_still_answered(
     world.embedder.embed_query = out_of_quota  # type: ignore[method-assign]
     got = events((await ask(client, world.repo_id, "verify_password")).text)
     assert [n for n, _ in got][-1] == "done"
-    assert "### app/module.py:L1-L1" in world.completer.calls[0]["messages"][1]["content"]
+    assert "### app/module.py:L1-L2" in world.completer.calls[0]["messages"][1]["content"]
 
 
 # ---- disconnect and heartbeats --------------------

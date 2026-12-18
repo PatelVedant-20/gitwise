@@ -13,8 +13,10 @@ Decisions
   touch (one ends on line 40, the next starts on 41) are joined. A range that crosses a gap
   is dropped. The reader opens the file at those lines, which does not depend on chunk
   boundaries, so a joined range links exactly as a single-chunk one does.
-* Tolerated forms: `L10`, `L10-42`, `L10-L42`, `L10–L42` (en dash), extra spaces, a leading
-  `./`, backticks around the path, and several citations in one bracket (`[a.py:L1-L5, b.py:L2]`).
+* Tolerated forms: `L10`, `L10-42`, `L10-L42`, `L10–L42` (en dash), no `L` at all (`12-18`,
+  accepted only after something path-like, so `items[0:5]` is not a citation), extra spaces,
+  a leading `./`, backticks around the path, and several citations in one bracket
+  (`[a.py:L1-L5, b.py:L2]`).
 * Something that looks like a citation but cannot be read or checked (`[a.py:L10-]`, a reversed
   range, line 0) is dropped like a wrong one. Brackets that are not citations (`[1]`, `[text]`,
   markdown links) are left alone.
@@ -29,10 +31,16 @@ from dataclasses import dataclass
 from app.schemas.chat import CitationOut
 from app.services.prompts import IncludedChunk, header_path
 
-# Anything shaped like [ ... :L<digit> ... ] is an attempt at a citation, valid or not.
-_ATTEMPT = re.compile(r"\[(?=[^\[\]\n]*:\s*L\s*\d)([^\[\]\n]*)\]")
+# Anything shaped like [ ... :L<digit> ... ] is an attempt at a citation, valid or not. Some
+# models leave out the L ([a/b.py:12-18]); that form only counts when what comes before the
+# colon looks like a path (a letter, and a "/" or "."), so slices like items[0:5] and times
+# like [10:30] are never mistaken for citations.
+_ATTEMPT = re.compile(
+    r"\[(?=[^\[\]\n]*:\s*L\s*\d"
+    r"|(?=[^:\[\]\n]*[A-Za-z])(?=[^:\[\]\n]*[./][^:\[\]\n]*:\s*\d))([^\[\]\n]*)\]"
+)
 _ONE = re.compile(
-    r"""^\s*(?P<path>[^:\[\]\n]+?)\s*:\s*L\s*(?P<start>\d{1,9})
+    r"""^\s*(?P<path>[^:\[\]\n]+?)\s*:\s*(?:L\s*)?(?P<start>\d{1,9})
         (?:\s*[-–—]\s*L?\s*(?P<end>\d{1,9}))?\s*$""",
     re.VERBOSE,
 )

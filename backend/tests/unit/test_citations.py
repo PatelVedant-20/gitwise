@@ -63,6 +63,9 @@ def test_a_repeated_citation_is_listed_once_but_counted_each_time() -> None:
         ("[app/service.py:L12–L30]", (12, 30)),  # en dash
         ("[ app/service.py : L12 - L30 ]", (12, 30)),
         ("[app/service.py:l12-l30]".replace("l", "L"), (12, 30)),
+        ("[app/service.py:12-30]", (12, 30)),  # No L at all (seen from a real model)
+        ("[app/service.py:12]", (12, 12)),
+        ("[app/service.py: 12 - 30]", (12, 30)),
         ("[./app/service.py:L12-L30]", (12, 30)),
         ("[`app/service.py`:L12-L30]", (12, 30)),
     ],
@@ -194,6 +197,27 @@ def test_an_empty_answer_and_empty_shown_list() -> None:
     assert run("").text == "" and run("", []).citations == []
     result = run("Claim [app/service.py:L12-L20].", [])  # Nothing was shown, so nothing is valid
     assert result.citations == [] and result.text == "Claim."
+
+
+def test_a_citation_without_an_l_is_checked_like_any_other() -> None:
+    result = run("Ok [app/service.py:12-18], bad [app/service.py:100-120], gone [nope.py:1-2].")
+    assert pairs(result) == [("app/service.py", 12, 18)]
+    assert result.text == "Ok [app/service.py:L12-L18], bad, gone." and result.dropped == 2
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Use items[0:5] or data[10:20] here.",
+        "At [10:30] and [9:05].",
+        "A [a:1] and [x:y:2] and [1.5:2].",
+        "The [section 3: 4 steps] note and [Note: 3 items].",
+        "Dict[str, int] and arr[i:j].",
+    ],
+)
+def test_slices_times_and_notes_are_not_mistaken_for_citations(text: str) -> None:
+    result = run(text)
+    assert result.text == text and result.found == 0
 
 
 def test_a_dropped_citation_leaves_no_stray_spaces_or_punctuation_gaps() -> None:
