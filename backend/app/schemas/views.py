@@ -97,3 +97,43 @@ class AnalysisOut(BaseModel):
 class AnalysisRunOut(BaseModel):
     repo_id: int
     run: RunState
+
+
+class StackItemOut(BaseModel):
+    name: str
+    version: str | None = Field(default=None, description="The version the manifest asks for.")
+    source: str = Field(description="The manifest this was read from.")
+
+
+class LanguageOut(BaseModel):
+    name: str
+    loc: int
+    share: float = Field(description="Fraction of counted lines, 0 to 1.")
+
+
+class StackOut(BaseModel):
+    languages: list[LanguageOut]
+    frameworks: list[StackItemOut]
+    tools: list[StackItemOut]
+    manifests: list[str]
+
+
+class RunStepOut(BaseModel):
+    label: str
+    command: str
+    source: str = Field(description="The manifest that states or implies this command.")
+
+
+class SummaryOut(BaseModel):
+    """The overview of a repository. The stack and the steps are read from manifests; only
+    `overview` is written by a model."""
+
+    repo_id: int
+    status: Literal["ready", "missing"] = Field(
+        description="`missing` when the overview could not be written yet; the stack and steps "
+        "can still be present. An analysis re-run tries again."
+    )
+    overview: str | None = None
+    stack: StackOut | None = None
+    run_steps: list[RunStepOut] | None = None
+    generated_at: datetime | None = None

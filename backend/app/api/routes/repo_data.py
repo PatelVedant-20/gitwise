@@ -8,7 +8,14 @@ from app.api.deps import CurrentUser, DbSession, EnqueueAnalysisDep, RedisDep
 from app.api.responses import error_responses
 from app.core.config import get_settings
 from app.core.rate_limit import rate_limit
-from app.schemas.views import AnalysisOut, AnalysisRunOut, FileOut, GraphOut, TreeOut
+from app.schemas.views import (
+    AnalysisOut,
+    AnalysisRunOut,
+    FileOut,
+    GraphOut,
+    SummaryOut,
+    TreeOut,
+)
 from app.services import analysis_run, repo_views
 
 router = APIRouter(prefix="/repos", tags=["repo data"])
@@ -66,6 +73,18 @@ async def get_graph(
     return await repo_views.get_graph(
         session, user, repo_id, depth=depth, expand=expand, include_external=external
     )
+
+
+@router.get(
+    "/{repo_id}/summary",
+    response_model=SummaryOut,
+    dependencies=[_read_limit],
+    responses=error_responses(401, 404, 422, 429),
+)
+async def get_summary(repo_id: int, user: CurrentUser, session: DbSession) -> SummaryOut:
+    """What the repository is, its stack and how to run it. The stack and steps come from the
+    manifests; only the overview is written by a model, and may be `missing`."""
+    return await repo_views.get_summary(session, user, repo_id)
 
 
 @router.get(

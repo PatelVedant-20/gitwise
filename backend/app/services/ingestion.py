@@ -4,8 +4,8 @@ The repository becomes `ready` (browsable) as soon as parsing and the graph are 
 Embedding then runs on its own and can pause for hours when the free quota is used up; the
 job stays in the `embedding` stage with a waiting notice until it finishes (ADR-0012). A run
 that finds its job already in `embedding` skips the download and parse and carries on.
-The summarizing stage is a no-op until it is built; it stays in the list so the progress bar
-already has its final shape.
+The summarizing stage stores the stack and run steps (read from manifests) and asks the model
+for a short overview. It never fails the job: without a model the overview is just missing.
 """
 
 import logging
@@ -33,11 +33,14 @@ from app.services.ingest_errors import (
     describe_failure,
 )
 from app.services.languages import grammar_for_path, language_for_path
+from app.services.llm import LLMClient
 from app.services.parser import Chunk, chunk_file, parse_text
 from app.services.progress import JobEvent
+from app.services.prompts import RepoRef
 from app.services.retention import prune_older_snapshots
 from app.services.risk import ScanCollector, run_risk_report
 from app.services.store import IndexWriter, clear_index, write_edges
+from app.services.summary import generate_summary
 
 logger = logging.getLogger("app.ingestion")
 
@@ -120,6 +123,7 @@ async def process_job(
     registry_cache: VersionCache | None = None,
     schedule_analysis: Callable[[int], Awaitable[object]] | None = None,
     embedder: EmbeddingProvider | None = None,
+    llm: LLMClient | None = None,
 ) -> None:
     """Run (or resume) one job. Raises QuotaPaused when embedding must wait for quota."""
     job = await session.get(IngestionJob, job_id)
@@ -146,11 +150,28 @@ async def process_job(
 
     await progress.set(JobStage.EMBEDDING, max(job.progress, EMBED_START))
     await _embed(session, repo, progress, embedder, settings)
-    # The summary is generated here once it exists.
     await progress.set(JobStage.SUMMARIZING, SUMMARIZING)
+    await _summarize(session, repo, llm, settings)
 
     job.finished_at = datetime.now(UTC)
     await progress.set(JobStage.DONE, 100)
+
+
+async def _summarize(
+    session: AsyncSession, repo: Repository, llm: LLMClient | None, settings: Settings
+) -> None:
+    """Write the overview. A problem here is logged and leaves the summary missing; it must
+    never fail an index that is otherwise complete."""
+    repo_id = repo.id  # Read now: after a rollback the row would have to be reloaded
+    ref = RepoRef(repo.owner, repo.name, repo.commit_sha)
+    try:
+        await generate_summary(session, repo_id, ref, llm, settings)
+    except Exception:
+        logger.warning("summary stage failed", extra={"repo_id": repo_id}, exc_info=True)
+        try:
+            await session.rollback()
+        except Exception:
+            logger.warning("rollback after a summary failure failed", extra={"repo_id": repo_id})
 
 
 async def _index(

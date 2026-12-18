@@ -18,6 +18,7 @@ from app.services.embeddings import EmbeddingProvider, build_embedder
 from app.services.github import GitHubClient, build_http_client
 from app.services.http_cache import RedisHttpCache
 from app.services.ingestion import IngestError, QuotaPaused, RetryableError
+from app.services.llm import LLMClient, build_llm
 from app.services.progress import JobEvent, publish_event
 from app.services.throttle import Throttle, limits_from_settings
 from app.workers.celery_app import celery_app
@@ -66,6 +67,14 @@ def _embedder(redis: aioredis.Redis) -> EmbeddingProvider | None:
     return build_embedder(settings, Throttle(redis, limits_from_settings(settings)))
 
 
+def _llm(redis: aioredis.Redis) -> LLMClient | None:
+    """The model client, or None when LLM_MODEL is not configured."""
+    settings = get_settings()
+    if not settings.llm_model:
+        return None
+    return build_llm(settings, Throttle(redis, limits_from_settings(settings)))
+
+
 def _publisher(redis: aioredis.Redis, job_id: int) -> ingestion.Publish:
     """Progress events go to Redis."""
 
@@ -90,6 +99,7 @@ async def _process(job_id: int) -> None:
             registry_cache=RedisVersionCache(redis),
             schedule_analysis=schedule,
             embedder=_embedder(redis),
+            llm=_llm(redis),
         )
 
 
@@ -100,7 +110,9 @@ async def _analyze(repo_id: int) -> None:
         async with task_session() as session, _redis() as redis:
             github = GitHubClient(http, RedisHttpCache(redis))
             async with registry_client(RedisVersionCache(redis)) as registry:
-                await run_analysis(session, redis, github, registry, repo_id, settings)
+                await run_analysis(
+                    session, redis, github, registry, repo_id, settings, llm=_llm(redis)
+                )
     finally:
         await http.aclose()
 

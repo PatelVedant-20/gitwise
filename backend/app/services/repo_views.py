@@ -14,15 +14,24 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from app.analysis.file_text import InvalidPath, clip, reconstruct_lines, validate_repo_path
+from app.analysis.file_text import InvalidPath, validate_repo_path
 from app.analysis.graph_view import GraphFile, GraphImport, build_graph
 from app.analysis.repo_tree import TreeFile, build_tree
 from app.core.errors import AppError
-from app.models import Analysis, AnalysisKind, CodeChunk, DependencyEdge, FileNode, User
+from app.models import Analysis, AnalysisKind, DependencyEdge, FileNode, RepoSummary, User
 from app.schemas.analysis import CommitInsights, ComplexityReport, HotspotReport, RiskReport
-from app.schemas.views import AnalysisOut, FileOut, GraphOut, TreeOut
+from app.schemas.views import (
+    AnalysisOut,
+    FileOut,
+    GraphOut,
+    RunStepOut,
+    StackOut,
+    SummaryOut,
+    TreeOut,
+)
 from app.services import repos as repos_service
 from app.services.analysis_run import read_run_state
+from app.services.files import read_file_text
 
 logger = logging.getLogger("app.repo_views")
 
@@ -57,17 +66,7 @@ async def get_file(session: AsyncSession, user: User, repo_id: int, path: str) -
     )
     if node is None:
         raise AppError("not_found", "File not found.", 404)
-    chunks = (
-        await session.execute(
-            select(CodeChunk.start_line, CodeChunk.end_line, CodeChunk.content).where(
-                CodeChunk.file_id == node.id
-            )
-        )
-    ).all()
-    uncovered = [(int(number), str(text)) for number, text in (node.uncovered or [])]
-    parts = [(int(start), int(end), str(content)) for start, end, content in chunks]
-    lines = reconstruct_lines(parts, uncovered, node.loc)
-    content, truncated = clip(lines)
+    content, truncated = await read_file_text(session, node)
     return FileOut(
         path=node.path,
         language=node.language,
@@ -162,4 +161,30 @@ async def get_analysis(
         hotspots=load(AnalysisKind.HOTSPOTS, HotspotReport),
         risk=load(AnalysisKind.RISK, RiskReport),
         updated_at={kind.value: created for kind, (_, created) in stored.items()},
+    )
+
+
+async def get_summary(session: AsyncSession, user: User, repo_id: int) -> SummaryOut:
+    repo = await repos_service.get_repo(session, user, repo_id)
+    row = await session.get(RepoSummary, repo.id)
+    if row is None:
+        return SummaryOut(repo_id=repo.id, status="missing")
+    stack: StackOut | None = None
+    steps: list[RunStepOut] | None = None
+    try:
+        stack = StackOut.model_validate(row.stack) if row.stack is not None else None
+        steps = (
+            [RunStepOut.model_validate(item) for item in row.run_steps]
+            if row.run_steps is not None
+            else None
+        )
+    except ValidationError:
+        logger.warning("unreadable stored summary facts", extra={"repo_id": repo.id})
+    return SummaryOut(
+        repo_id=repo.id,
+        status="ready" if row.summary else "missing",
+        overview=row.summary or None,
+        stack=stack,
+        run_steps=steps,
+        generated_at=row.created_at,
     )
