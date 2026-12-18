@@ -12,6 +12,7 @@ from pathlib import Path
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.analysis.complexity import measure_file
+from app.analysis.registry import VersionCache, registry_client
 from app.core.config import Settings
 from app.models import IngestionJob, JobStage, Repository, RepoStatus
 from app.services.complexity import run_complexity_report
@@ -23,6 +24,7 @@ from app.services.languages import grammar_for_path, language_for_path
 from app.services.parser import Chunk, chunk_file, parse_text
 from app.services.progress import JobEvent
 from app.services.retention import prune_older_snapshots
+from app.services.risk import ScanCollector, run_risk_report
 from app.services.store import IndexWriter, clear_index, write_edges
 
 logger = logging.getLogger("app.ingestion")
@@ -70,6 +72,7 @@ async def process_job(
     job_id: int,
     settings: Settings,
     publish: Publish = _noop_publish,
+    registry_cache: VersionCache | None = None,
 ) -> None:
     job = await session.get(IngestionJob, job_id)
     if job is None:
@@ -94,7 +97,7 @@ async def process_job(
     await progress.set(JobStage.DOWNLOADING, DOWNLOAD_START)
     async with repo_snapshot(repo.owner, repo.name, repo.commit_sha, settings) as root:
         await progress.set(JobStage.PARSING, PARSE_START)
-        writer = await _index_files(session, repo, root, progress)
+        writer, scan = await _index_files(session, repo, root, progress)
         await progress.set(JobStage.PARSING, GRAPH)
         edges = await write_edges(session, writer.file_ids, writer.imports)
     # The temp folder is gone from here on, whatever happened above.
@@ -127,6 +130,12 @@ async def process_job(
         await session.rollback()
         logger.warning("complexity report failed", extra={"job_id": job_id}, exc_info=True)
     try:
+        async with registry_client(registry_cache) as registry:
+            await run_risk_report(session, repo.id, scan, registry)
+    except Exception:
+        await session.rollback()
+        logger.warning("risk report failed", extra={"job_id": job_id}, exc_info=True)
+    try:
         await prune_older_snapshots(session, repo)
     except Exception:
         await session.rollback()
@@ -135,14 +144,16 @@ async def process_job(
 
 async def _index_files(
     session: AsyncSession, repo: Repository, root: Path, progress: _Progress
-) -> IndexWriter:
+) -> tuple[IndexWriter, ScanCollector]:
     writer = IndexWriter(session, repo.id)
+    scan = ScanCollector()
     expected = max(repo.file_count, 1)  # The file count GitHub reported at import time.
     stats = FilterStats()
     seen = 0
     for source in iter_source_files(root, stats):
         chunks, refs = _analyse(source)
         complexity = measure_file(source.path, source.text).max_ccn
+        scan.add_file(source.path, source.text)
         await writer.add(source, language_for_path(source.path), chunks, refs, complexity)
         seen += 1
         if seen % 25 == 0:
@@ -151,7 +162,7 @@ async def _index_files(
                 JobStage.PARSING, PARSE_START + int((PARSE_END - PARSE_START) * fraction)
             )
     await writer.flush()
-    return writer
+    return writer, scan
 
 
 def _analyse(source: SourceText) -> tuple[list[Chunk], list[ImportRef]]:
