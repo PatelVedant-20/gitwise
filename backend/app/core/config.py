@@ -51,6 +51,31 @@ class Settings(BaseSettings):
     # Analysis re-runs per user per hour: each one calls GitHub.
     analysis_rate_limit: int = 5
 
+    # --- LLM and embeddings (free tiers; nothing here may need billing) ---
+    gemini_api_key: SecretStr = SecretStr("")
+    groq_api_key: SecretStr = SecretStr("")
+    # LiteLLM model ids, for example "gemini/gemini-2.5-flash". Empty means "not configured".
+    llm_model: str = ""
+    llm_fallback: str = ""
+    embed_model: str = ""
+    llm_timeout_seconds: float = 60.0
+    llm_max_output_tokens: int = 1024
+    # Per provider limits, sized below the Google AI Studio and Groq free tiers. 0 = no limit.
+    # Check them against the current quota pages before relying on them: they change.
+    gemini_chat_rpm: int = 10
+    gemini_chat_rpd: int = 250
+    gemini_chat_tpm: int = 250_000
+    gemini_embed_rpm: int = 100
+    gemini_embed_rpd: int = 1000
+    gemini_embed_tpm: int = 30_000
+    groq_rpm: int = 30
+    groq_rpd: int = 1000
+    groq_tpm: int = 12_000
+    # Tracing is off unless both keys are set.
+    langfuse_public_key: str = ""
+    langfuse_secret_key: SecretStr = SecretStr("")
+    langfuse_host: str = ""
+
     @field_validator("cors_origins", mode="before")
     @classmethod
     def split_origins(cls, value: object) -> object:
