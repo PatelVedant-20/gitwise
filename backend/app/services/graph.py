@@ -191,17 +191,22 @@ def _resolve_python(path: str, ref: ImportRef, index: PathIndex) -> list[Edge]:
     for root in _python_roots(path):
         found: list[Edge] = []
         # `import a.b.c` may name an attribute of module a.b, so try shorter prefixes too.
+        module: str | None = None
         for length in range(len(segments), 0, -1):
             dotted = ".".join(segments[:length])
             module = _first_existing(_python_module_files(root, dotted), index)
             if module is not None:
-                found.append(Edge(target_path=module))
                 break
         # `from pkg import sub` may import a submodule, even of a folder with no __init__.py.
-        for name in ref.names:
-            sub = _first_existing(_python_module_files(root, f"{ref.spec}.{name}"), index)
-            if sub is not None:
-                found.append(Edge(target_path=sub))
+        submodules = [
+            _first_existing(_python_module_files(root, f"{ref.spec}.{name}"), index)
+            for name in ref.names
+        ]
+        # If every imported name is a submodule, the package file itself is not a dependency.
+        only_submodules = bool(ref.names) and all(submodules)
+        if module is not None and not only_submodules:
+            found.append(Edge(target_path=module))
+        found.extend(Edge(target_path=sub) for sub in submodules if sub)
         if found:
             return found
     return [Edge(external_pkg=ref.spec.split(".")[0])]

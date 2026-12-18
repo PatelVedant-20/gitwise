@@ -131,11 +131,18 @@ def test_python_import_of_a_module_attribute_resolves_to_the_module() -> None:
     assert targets(found) == {"app/util.py"}
 
 
-def test_python_from_package_import_submodule_adds_both_edges() -> None:
-    found = edges(
-        "main.py", "from app import utils\n", "app/__init__.py", "app/utils.py", "app/other.py"
-    )
+def test_python_from_package_import_of_a_submodule_links_the_submodule_only() -> None:
+    files = ("app/__init__.py", "app/utils.py", "app/other.py")
+    found = edges("main.py", "from app import utils\n", *files)
+    assert targets(found) == {"app/utils.py"}
+
+
+def test_python_from_package_import_of_a_name_and_a_submodule_keeps_the_package() -> None:
+    files = ("app/__init__.py", "app/utils.py")
+    found = edges("main.py", "from app import utils, VERSION\n", *files)
     assert targets(found) == {"app/__init__.py", "app/utils.py"}
+    assert targets(edges("main.py", "from app import VERSION\n", *files)) == {"app/__init__.py"}
+    assert targets(edges("main.py", "from app import *\n", *files)) == {"app/__init__.py"}
 
 
 def test_python_src_layout_and_nested_roots() -> None:
