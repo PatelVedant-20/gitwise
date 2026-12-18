@@ -83,6 +83,8 @@ class JobOut(BaseModel):
     repo_id: int
     stage: JobStage
     progress: int
+    # Set when stage is "failed". Switch on the code; the message is for display.
+    error_code: str | None
     error: str | None
 
 
