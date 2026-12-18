@@ -48,7 +48,8 @@ class CodeChunk(Base):
     start_line: Mapped[int] = mapped_column(Integer)
     end_line: Mapped[int] = mapped_column(Integer)
     symbol: Mapped[str | None] = mapped_column(Text)
-    # function, method, class or window
+    # function, method, class, interface, enum, type, module (code outside any symbol)
+    # or window (a fixed block of lines in a file we do not parse)
     kind: Mapped[str] = mapped_column(String(32))
     content: Mapped[str] = mapped_column(Text)
     # Filled in Phase 6. 768 dimensions: see ADR-0005.
