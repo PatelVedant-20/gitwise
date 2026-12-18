@@ -447,3 +447,35 @@ def test_backoff_grows_and_is_capped() -> None:
     assert 3 <= backoff_seconds(0) <= 7
     assert 7 <= backoff_seconds(1) <= 13
     assert backoff_seconds(20) <= 375
+
+
+@respx.mock
+async def test_finishing_an_index_prunes_the_older_snapshot_and_keeps_the_links(
+    committed_job: int, session_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    _, new_repo = await read_state(session_factory, committed_job)
+    async with session_factory() as session:
+        link = await session.scalar(select(UserRepo).where(UserRepo.repo_id == new_repo.id))
+        assert link is not None
+        old = Repository(
+            owner="o",
+            name="n",
+            default_branch="main",
+            commit_sha="d" * 40,
+            status=RepoStatus.READY,
+        )
+        session.add(old)
+        await session.flush()
+        session.add(UserRepo(user_id=link.user_id, repo_id=old.id))
+        await session.commit()
+        old_id, user_id = old.id, link.user_id
+
+    respx.get(ZIP_URL).respond(content=zip_bytes(PROJECT))
+    await run_in_thread(ingest_repo.run, committed_job)
+
+    async with session_factory() as session:
+        assert await session.get(Repository, old_id) is None
+        links = (
+            await session.scalars(select(UserRepo.repo_id).where(UserRepo.user_id == user_id))
+        ).all()
+        assert list(links) == [new_repo.id]
