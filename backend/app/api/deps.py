@@ -11,8 +11,11 @@ from app.core.config import Settings, get_settings
 from app.core.security import unauthorized, verify_session_token
 from app.db.session import async_session_factory, get_db
 from app.models import User
+from app.services.embeddings import EmbeddingProvider, build_embedder
 from app.services.github import GitHubClient
 from app.services.job_events import SessionMaker
+from app.services.llm import LLMClient, build_llm
+from app.services.throttle import Throttle, limits_from_settings
 from app.services.users import get_or_create_user
 from app.workers.queue import EnqueueAnalysis, EnqueueIngest, enqueue_analysis, enqueue_ingest
 
@@ -60,6 +63,24 @@ def get_enqueue_analysis() -> EnqueueAnalysis:
 
 
 EnqueueAnalysisDep = Annotated[EnqueueAnalysis, Depends(get_enqueue_analysis)]
+
+
+def get_llm(settings: SettingsDep, redis: RedisDep) -> LLMClient:
+    """The model client, throttled per provider. Tests override this with a fake completer."""
+    return build_llm(settings, Throttle(redis, limits_from_settings(settings)))
+
+
+LlmDep = Annotated[LLMClient, Depends(get_llm)]
+
+
+def get_embedder(settings: SettingsDep, redis: RedisDep) -> EmbeddingProvider | None:
+    """The embedding provider, or None when EMBED_MODEL is not set (text search only)."""
+    if not settings.embed_model:
+        return None
+    return build_embedder(settings, Throttle(redis, limits_from_settings(settings)))
+
+
+EmbedderDep = Annotated[EmbeddingProvider | None, Depends(get_embedder)]
 
 
 # auto_error=False so a missing header gets our error body instead of FastAPI's default.

@@ -10,7 +10,9 @@ from app.api.router import api_router
 from app.core.config import get_settings
 from app.core.errors import register_error_handlers
 from app.core.logging import REQUEST_ID_HEADER, RequestIdMiddleware, configure_logging
+from app.core.openapi import add_schemas
 from app.db.session import engine
+from app.schemas.chat import CitationsEvent, DoneEvent, ErrorEvent, TokenEvent
 from app.services.github import GitHubClient, build_http_client
 from app.services.rerank import warm_up
 
@@ -49,6 +51,7 @@ def create_app() -> FastAPI:
         openapi_url=None if docs_off else "/openapi.json",
     )
     register_error_handlers(app)
+    add_schemas(app, [TokenEvent, CitationsEvent, DoneEvent, ErrorEvent])
     app.include_router(api_router)
 
     app.add_middleware(

@@ -2,7 +2,16 @@
 
 from typing import Any
 
+from fastapi.responses import StreamingResponse
+
 from app.schemas.common import ErrorResponse
+
+
+class EventStreamResponse(StreamingResponse):
+    """Tells OpenAPI the body is `text/event-stream`, not JSON."""
+
+    media_type = "text/event-stream"
+
 
 _DESCRIPTIONS = {
     401: "Missing or invalid session token (`unauthorized`).",

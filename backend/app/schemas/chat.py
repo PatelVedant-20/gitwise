@@ -1,0 +1,51 @@
+"""Chat request and the payloads of the server-sent events it answers with."""
+
+from typing import Annotated
+
+from pydantic import BaseModel, Field, StringConstraints
+
+Message = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
+
+
+class ChatRequest(BaseModel):
+    session_id: int | None = Field(
+        default=None, description="Continue this conversation. Omit it to start a new one."
+    )
+    message: Message
+
+
+class CitationOut(BaseModel):
+    """A place in the repository the answer relies on. Lines are 1-based and inclusive."""
+
+    path: str
+    start_line: int
+    end_line: int
+
+
+class TokenEvent(BaseModel):
+    """`event: token` - the next piece of the answer."""
+
+    text: str
+
+
+class CitationsEvent(BaseModel):
+    """`event: citations` - sent once, after the last token."""
+
+    citations: list[CitationOut]
+
+
+class DoneEvent(BaseModel):
+    """`event: done` - the answer is complete and saved."""
+
+    session_id: int
+    message_id: int
+    model: str
+    tokens_in: int
+    tokens_out: int
+
+
+class ErrorEvent(BaseModel):
+    """`event: error` - the stream ends here. Switch on `code`, not `message`."""
+
+    code: str
+    message: str

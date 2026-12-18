@@ -14,10 +14,11 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from sqlalchemy import ColumnElement, func, select, text
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import CodeChunk
 from app.models.code_chunk import EMBEDDING_DIM
+from app.services.job_events import SessionMaker
 
 logger = logging.getLogger("app.retrieval")
 
@@ -267,7 +268,7 @@ class FusedHit:
 
 
 async def hybrid_search(
-    sessions: async_sessionmaker[AsyncSession],
+    sessions: SessionMaker,
     repo_id: int,
     query: str,
     query_embedding: list[float] | None,

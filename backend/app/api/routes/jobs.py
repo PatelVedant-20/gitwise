@@ -1,20 +1,13 @@
 from fastapi import APIRouter, Depends
-from fastapi.responses import StreamingResponse
 
 from app.api.deps import CurrentUser, DbSession, RedisDep, SessionMakerDep
-from app.api.responses import error_responses
+from app.api.responses import EventStreamResponse, error_responses
 from app.core.rate_limit import rate_limit
 from app.schemas.repo import JobOut
 from app.services import repos as repos_service
 from app.services.job_events import stream_job_events
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
-
-
-class EventStreamResponse(StreamingResponse):
-    """Tells OpenAPI the body is `text/event-stream`, not JSON."""
-
-    media_type = "text/event-stream"
 
 
 @router.get("/{job_id}", response_model=JobOut, responses=error_responses(401, 404, 422))
