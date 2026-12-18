@@ -7,7 +7,7 @@ file count), writes two rows and publishes one task.
 import logging
 from dataclasses import dataclass
 
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -162,3 +162,48 @@ async def _enqueue_or_fail(
         raise AppError(
             "queue_unavailable", "Could not queue the import. Please try again.", 503
         ) from None
+
+
+def _readable_by(user: User) -> ColumnElement[bool]:
+    # See ADR-0008: owners, plus anyone for an already indexed (public) repo.
+    return or_(Repository.user_id == user.id, Repository.status == RepoStatus.READY)
+
+
+def _not_found(what: str) -> AppError:
+    # 404 for "exists but is not yours" too, so ids do not leak.
+    return AppError("not_found", f"{what} not found.", 404)
+
+
+async def list_repos(
+    session: AsyncSession, user: User, limit: int, offset: int
+) -> tuple[list[Repository], int]:
+    mine = Repository.user_id == user.id
+    total = await session.scalar(select(func.count()).select_from(Repository).where(mine))
+    rows = await session.scalars(
+        select(Repository)
+        .where(mine)
+        .order_by(Repository.created_at.desc(), Repository.id.desc())
+        .limit(limit)
+        .offset(offset)
+    )
+    return list(rows), total or 0
+
+
+async def get_repo(session: AsyncSession, user: User, repo_id: int) -> Repository:
+    repo = await session.scalar(
+        select(Repository).where(Repository.id == repo_id, _readable_by(user))
+    )
+    if repo is None:
+        raise _not_found("Repository")
+    return repo
+
+
+async def get_job(session: AsyncSession, user: User, job_id: int) -> IngestionJob:
+    job = await session.scalar(
+        select(IngestionJob)
+        .join(Repository, Repository.id == IngestionJob.repo_id)
+        .where(IngestionJob.id == job_id, _readable_by(user))
+    )
+    if job is None:
+        raise _not_found("Job")
+    return job
