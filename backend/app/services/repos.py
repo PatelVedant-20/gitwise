@@ -130,6 +130,15 @@ async def _reuse(
         if job is None:  # Only seeded or hand-made rows lack a job.
             job = IngestionJob(repo_id=repo.id, stage=JobStage.DONE, progress=100)
             session.add(job)
+        elif job.stage == JobStage.FAILED:
+            # Parsed fine, but a later stage (embedding) failed. Resume it: the index is kept.
+            job.stage = JobStage.EMBEDDING
+            job.error = None
+            job.error_code = None
+            job.finished_at = None
+            await session.commit()
+            await _enqueue_or_fail(session, enqueue, repo, job)
+            return ImportResult(repo, job, queued=True)
         await session.commit()
         return ImportResult(repo, job, queued=False)
 
@@ -163,7 +172,8 @@ async def _enqueue_or_fail(
         await enqueue(job.id)
     except Exception:
         logger.exception("could not enqueue ingest task", extra={"job_id": job.id})
-        repo.status = RepoStatus.FAILED
+        if repo.status != RepoStatus.READY:  # A parsed repository stays browsable.
+            repo.status = RepoStatus.FAILED
         job.stage = JobStage.FAILED
         job.error_code = "queue_unavailable"
         job.error = "Could not queue the import."
