@@ -8,7 +8,11 @@ would reject them), node_modules (ignored), and a file of more than 500 lines.
 import io
 import shutil
 import zipfile
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+
+import respx
 
 FIXTURE_DIR = Path(__file__).parent / "fixtures" / "sample_repo"
 
@@ -94,3 +98,68 @@ def zip_sample_repo(root: Path, prefix: str = "o-n-ccc") -> bytes:
             if path.is_file():
                 archive.write(path, f"{prefix}/{path.relative_to(root).as_posix()}")
     return buffer.getvalue()
+
+
+# ---- a fixed commit history for the sample repository -----------------------------------
+
+# A Wednesday. The current week starts on Monday 2026-12-14.
+HISTORY_NOW = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
+SAMPLE_COMMITS_URL = "https://api.github.com/repos/o/n/commits"
+
+
+@dataclass(frozen=True)
+class SampleCommit:
+    number: int
+    author: str
+    hours_ago: int
+    files: tuple[str, ...]
+    merge: bool = False
+
+    @property
+    def sha(self) -> str:
+        return f"{self.number:040x}"
+
+    @property
+    def committed_at(self) -> datetime:
+        return HISTORY_NOW - timedelta(hours=self.hours_ago)
+
+
+SAMPLE_COMMITS = [
+    # The week of Mon 14 Dec
+    SampleCommit(1, "ana", 2, ("app/service.py", "app/models.py")),
+    SampleCommit(2, "ben", 26, ("app/service.py", "web/api.ts")),
+    SampleCommit(3, "ana", 50, ("app/service.py", "app/utils.py", "README.md")),
+    # The week of Mon 7 Dec
+    SampleCommit(4, "cy", 216, ("web/api.ts", "web/format.ts")),
+    SampleCommit(5, "ben", 220, ("app/service.py",)),
+    # Sunday 6 Dec, so the week of Mon 30 Nov. A merge: counted, but its files are not read.
+    SampleCommit(6, "ana", 240, ("app/models.py",), merge=True),
+    # The week of Mon 23 Nov
+    SampleCommit(7, "cy", 480, ("web/components/Button.tsx", "web/format.ts")),
+    # The week of Mon 2 Nov
+    SampleCommit(8, "ben", 960, ("app/utils.py",)),
+    # 100 days back: outside the 12 week chart, inside the 6 month churn window
+    SampleCommit(9, "ana", 2400, ("app/service.py", "app/main.py")),
+]
+
+
+def mock_sample_history(commits: list[SampleCommit] | None = None) -> None:
+    """GitHub's commit list and per-commit files for SAMPLE_COMMITS, inside @respx.mock."""
+    commits = SAMPLE_COMMITS if commits is None else commits
+    listing = [
+        {
+            "sha": c.sha,
+            "commit": {
+                "author": {"name": c.author, "date": c.committed_at.strftime("%Y-%m-%dT%H:%M:%SZ")},
+                "committer": {"date": c.committed_at.strftime("%Y-%m-%dT%H:%M:%SZ")},
+            },
+            "author": {"login": c.author},
+            "parents": [{"sha": "p" * 40}] * (2 if c.merge else 1),
+        }
+        for c in commits
+    ]
+    respx.get(SAMPLE_COMMITS_URL).respond(json=listing)
+    for c in commits:
+        if not c.merge:
+            body = {"files": [{"filename": path} for path in c.files]}
+            respx.get(f"{SAMPLE_COMMITS_URL}/{c.sha}").respond(json=body)
