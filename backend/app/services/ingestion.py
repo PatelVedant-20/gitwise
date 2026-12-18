@@ -9,10 +9,12 @@ from datetime import UTC, datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.errors import AppError
 from app.models import IngestionJob, JobStage, Repository, RepoStatus
+from app.services.ingest_errors import IngestError, RetryableError, describe_failure
 
 logger = logging.getLogger("app.ingestion")
+
+__all__ = ["IngestError", "RetryableError", "describe_failure", "fail_job", "process_job"]
 
 MAX_ERROR_LENGTH = 500
 
@@ -23,30 +25,6 @@ STAGES: list[tuple[JobStage, int]] = [
     (JobStage.EMBEDDING, 60),
     (JobStage.SUMMARIZING, 85),
 ]
-
-
-class RetryableError(Exception):
-    """A temporary failure (a rate limit, a dropped connection). The task retries it."""
-
-
-class IngestError(Exception):
-    """A failure with a message that is safe to show to the user."""
-
-    def __init__(self, code: str, message: str) -> None:
-        super().__init__(message)
-        self.code = code
-        self.message = message
-
-
-def describe_failure(exc: BaseException) -> tuple[str, str]:
-    """(error_code, user-safe message) for any exception. Never uses str(exc) of unknown errors."""
-    if isinstance(exc, IngestError):
-        return exc.code, exc.message
-    if isinstance(exc, AppError):  # Already written for users, for example GitHub errors.
-        return exc.code, exc.message
-    if isinstance(exc, RetryableError):
-        return "temporarily_unavailable", "A service we depend on is busy. Please try again later."
-    return "internal_error", "Indexing failed unexpectedly. Please try again."
 
 
 async def _set(session: AsyncSession, job: IngestionJob, stage: JobStage, progress: int) -> None:
