@@ -9,6 +9,7 @@ from typing import Any
 
 import redis.asyncio as aioredis
 
+from app.analysis.registry import RedisVersionCache
 from app.core.config import get_settings
 from app.services import ingestion
 from app.services.ingestion import RetryableError
@@ -30,27 +31,38 @@ def backoff_seconds(retries: int) -> int:
 
 
 @asynccontextmanager
-async def _publisher(job_id: int) -> AsyncIterator[ingestion.Publish]:
-    """Progress events go to Redis. The client lives only as long as this task run."""
+async def _redis() -> AsyncIterator[aioredis.Redis]:
+    """One Redis client per task run, closed when the run ends."""
     redis = aioredis.from_url(get_settings().redis_url, decode_responses=True)
-
-    async def publish(event: JobEvent) -> None:
-        await publish_event(redis, job_id, event)
-
     try:
-        yield publish
+        yield redis
     finally:
         await redis.aclose()
 
 
+def _publisher(redis: aioredis.Redis, job_id: int) -> ingestion.Publish:
+    """Progress events go to Redis."""
+
+    async def publish(event: JobEvent) -> None:
+        await publish_event(redis, job_id, event)
+
+    return publish
+
+
 async def _process(job_id: int) -> None:
-    async with task_session() as session, _publisher(job_id) as publish:
-        await ingestion.process_job(session, job_id, get_settings(), publish)
+    async with task_session() as session, _redis() as redis:
+        await ingestion.process_job(
+            session,
+            job_id,
+            get_settings(),
+            _publisher(redis, job_id),
+            registry_cache=RedisVersionCache(redis),
+        )
 
 
 async def _fail(job_id: int, exc: BaseException) -> None:
-    async with task_session() as session, _publisher(job_id) as publish:
-        await ingestion.fail_job(session, job_id, exc, publish)
+    async with task_session() as session, _redis() as redis:
+        await ingestion.fail_job(session, job_id, exc, _publisher(redis, job_id))
 
 
 # Celery ships no types, so mypy sees its decorators as untyped.

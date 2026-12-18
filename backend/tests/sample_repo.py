@@ -17,6 +17,21 @@ FAKE_AWS_KEY = "AKIA" + "IOSFODNN7" + "EXAMPLE"
 FAKE_GITHUB_TOKEN = "ghp_" + "a1B2c3D4e5F6g7H8i9J0" + "k1L2m3N4o5P6q7R8"
 FAKE_PASSWORD = "correct-horse-" + "battery-staple"
 
+
+def fake_secrets() -> dict[str, str]:
+    """One fake value per secret type, assembled at run time from fragments."""
+    return {
+        "aws_access_key": FAKE_AWS_KEY,
+        "github_token": FAKE_GITHUB_TOKEN,
+        "slack_token": "xox" + "b-" + "123456789012-" + "abcdefghijkl",
+        "stripe_key": "sk_" + "live_" + "abcdefghijklmnopqrstuvwx",
+        "google_api_key": "AIza" + ("Sy" + "A1b2C3d4" * 5)[:35],
+        "sendgrid_key": "SG." + "a" * 22 + "." + "b" * 43,
+        "npm_token": "npm_" + "A1b2" * 9,
+        "private_key": "-----BEGIN " + "RSA PRIVATE KEY" + "-----",
+    }
+
+
 GENERATED_FILES: dict[str, str | bytes] = {
     # Secrets: three kinds, on known lines (line 3, 4 and 6).
     "app/settings_dev.py": (
