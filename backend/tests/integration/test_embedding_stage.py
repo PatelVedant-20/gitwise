@@ -11,14 +11,14 @@ from typing import Any
 import pytest
 import respx
 from httpx import AsyncClient
-from sqlalchemy import select, update
+from sqlalchemy import delete, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings, get_settings
 from app.db.seed import fake_embedding
 from app.models import CodeChunk, IngestionJob, JobStage, Repository, RepoStatus
 from app.services import ingestion
-from app.services.embedding_stage import coverage, embedding_text
+from app.services.embedding_stage import coverage, embed_pending, embedding_text
 from app.services.embeddings import EmbeddingError
 from app.services.ingest_errors import EmbeddingStageError, QuotaPaused
 from app.services.progress import JobEvent
@@ -569,3 +569,190 @@ async def test_a_resumed_job_does_not_embed_keyword_only_chunks(
     only, has_vector = await keyword_only_paths(session_factory, repo.id)
     assert only == {"tests/test_a.py"} and "tests/test_a.py" not in has_vector
     assert embedded == total == 5
+
+
+# ---- reuse: identical text is never embedded twice -----------------------------------------
+
+MODEL = "fake/embed-1"
+SECOND_SHA = "d" * 40
+SECOND_ZIP = f"https://api.github.com/repos/o/n/zipball/{SECOND_SHA}"
+
+
+async def new_snapshot(
+    factory: async_sessionmaker[AsyncSession], first_job: int, sha: str = SECOND_SHA
+) -> tuple[int, int]:
+    """A second commit of the same repository, queued. Returns (job id, repo id)."""
+    async with factory() as session:
+        first = await session.get(IngestionJob, first_job)
+        assert first is not None
+        old = await session.get(Repository, first.repo_id)
+        assert old is not None
+        repo = Repository(
+            user_id=old.user_id,
+            owner=old.owner,
+            name=old.name,
+            default_branch=old.default_branch,
+            commit_sha=sha,
+        )
+        session.add(repo)
+        await session.flush()
+        job = IngestionJob(repo_id=repo.id)
+        session.add(job)
+        await session.commit()
+        return job.id, repo.id
+
+
+async def drop_repo(factory: async_sessionmaker[AsyncSession], repo_id: int) -> None:
+    async with factory() as session:
+        await session.execute(delete(Repository).where(Repository.id == repo_id))
+        await session.commit()
+
+
+async def stored_vectors(
+    factory: async_sessionmaker[AsyncSession], repo_id: int
+) -> dict[tuple[str, int], list[float]]:
+    async with factory() as session:
+        rows = (
+            await session.execute(
+                select(CodeChunk.path, CodeChunk.start_line, CodeChunk.embedding).where(
+                    CodeChunk.repo_id == repo_id, CodeChunk.keyword_only.is_(False)
+                )
+            )
+        ).all()
+    return {(path, line): [float(v) for v in vector] for path, line, vector in rows}
+
+
+async def test_a_second_commit_with_the_same_text_embeds_nothing_new(
+    committed_job: int, session_factory: async_sessionmaker[AsyncSession], zipball: Any
+) -> None:
+    zipball.get(SECOND_ZIP).respond(content=zip_bytes(PROJECT))
+    first = FakeEmbeddingProvider()
+    await run_job(session_factory, committed_job, first, embed_model=MODEL)
+    assert first.documents  # The first import really did embed.
+    _, first_repo, _, _ = await state(session_factory, committed_job)
+    before = await stored_vectors(session_factory, first_repo.id)
+
+    job_id, repo_id = await new_snapshot(session_factory, committed_job)
+    try:
+        second = FakeEmbeddingProvider()
+        await run_job(session_factory, job_id, second, embed_model=MODEL)
+
+        assert second.documents == []  # Nothing went to the provider.
+        job, repo, embedded, total = await state(session_factory, job_id)
+        assert (job.stage, job.progress) == (JobStage.DONE, 100)
+        assert embedded == total and total > 0
+        after = await stored_vectors(session_factory, repo.id)
+        assert after == before  # The very same vectors, under the new snapshot.
+        async with session_factory() as session:
+            hashes = list(
+                await session.scalars(
+                    select(CodeChunk.content_hash).where(
+                        CodeChunk.repo_id == repo.id, CodeChunk.keyword_only.is_(False)
+                    )
+                )
+            )
+            models = set(
+                await session.scalars(
+                    select(CodeChunk.embedding_model).where(
+                        CodeChunk.repo_id == repo.id, CodeChunk.keyword_only.is_(False)
+                    )
+                )
+            )
+        assert all(h and len(h) == 64 for h in hashes) and models == {MODEL}
+    finally:
+        await drop_repo(session_factory, repo_id)
+
+
+async def test_only_new_or_changed_chunks_are_embedded_for_a_new_commit(
+    committed_job: int, session_factory: async_sessionmaker[AsyncSession], zipball: Any
+) -> None:
+    changed = dict(PROJECT)
+    changed["o-n-ccc/web/x.ts"] = "export const x = 2;\nexport const y = 3;\n"
+    zipball.get(SECOND_ZIP).respond(content=zip_bytes(changed))
+    await run_job(session_factory, committed_job, FakeEmbeddingProvider(), embed_model=MODEL)
+
+    job_id, repo_id = await new_snapshot(session_factory, committed_job)
+    try:
+        second = FakeEmbeddingProvider()
+        await run_job(session_factory, job_id, second, embed_model=MODEL)
+        assert len(second.documents) == 1 and "export const y = 3;" in second.documents[0]
+        _, _, embedded, total = await state(session_factory, job_id)
+        assert embedded == total
+    finally:
+        await drop_repo(session_factory, repo_id)
+
+
+async def test_a_vector_is_only_reused_by_the_model_that_made_it(
+    committed_job: int, session_factory: async_sessionmaker[AsyncSession], zipball: Any
+) -> None:
+    zipball.get(SECOND_ZIP).respond(content=zip_bytes(PROJECT))
+    first = FakeEmbeddingProvider()
+    await run_job(session_factory, committed_job, first, embed_model=MODEL)
+
+    job_id, repo_id = await new_snapshot(session_factory, committed_job)
+    try:
+        second = FakeEmbeddingProvider()
+        await run_job(session_factory, job_id, second, embed_model="fake/embed-2")
+        assert len(second.documents) == len(first.documents)  # Different model: all again.
+    finally:
+        await drop_repo(session_factory, repo_id)
+
+
+async def test_chunks_from_before_reuse_existed_are_not_reused(
+    committed_job: int, session_factory: async_sessionmaker[AsyncSession], zipball: Any
+) -> None:
+    zipball.get(SECOND_ZIP).respond(content=zip_bytes(PROJECT))
+    first = FakeEmbeddingProvider()
+    await run_job(session_factory, committed_job, first, embed_model=MODEL)
+    _, first_repo, _, _ = await state(session_factory, committed_job)
+    async with session_factory() as session:  # Make the old rows look like pre-E2 data.
+        await session.execute(
+            update(CodeChunk)
+            .where(CodeChunk.repo_id == first_repo.id)
+            .values(content_hash=None, embedding_model=None)
+        )
+        await session.commit()
+
+    job_id, repo_id = await new_snapshot(session_factory, committed_job)
+    try:
+        second = FakeEmbeddingProvider()
+        await run_job(session_factory, job_id, second, embed_model=MODEL)
+        assert len(second.documents) == len(first.documents)
+    finally:
+        await drop_repo(session_factory, repo_id)
+
+
+async def test_identical_texts_in_one_batch_are_sent_once(
+    committed_job: int, session_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    await run_job(session_factory, committed_job, None)  # Parse only.
+    _, repo, _, _ = await state(session_factory, committed_job)
+    async with session_factory() as session:
+        row = (
+            await session.execute(
+                select(CodeChunk.file_id, CodeChunk.path, CodeChunk.start_line, CodeChunk.end_line)
+                .where(CodeChunk.repo_id == repo.id)
+                .limit(1)
+            )
+        ).one()
+        await session.execute(delete(CodeChunk).where(CodeChunk.repo_id == repo.id))
+        copy = {
+            "repo_id": repo.id,
+            "file_id": row.file_id,
+            "path": row.path,
+            "start_line": 1,
+            "end_line": 1,
+            "symbol": "same",
+            "kind": "function",
+            "content": "def same(): ...",
+        }
+        await session.execute(insert(CodeChunk), [copy, {**copy, "start_line": 2, "end_line": 2}])
+        await session.commit()
+        provider = FakeEmbeddingProvider()
+        result = await embed_pending(session, repo.id, provider, batch_size=10, model=MODEL)
+        vectors = list(
+            await session.scalars(select(CodeChunk.embedding).where(CodeChunk.repo_id == repo.id))
+        )
+    assert len(provider.documents) == 1
+    assert result.embedded == 2 == result.total
+    assert [float(v) for v in vectors[0]] == [float(v) for v in vectors[1]]

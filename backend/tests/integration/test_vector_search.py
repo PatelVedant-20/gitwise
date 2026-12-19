@@ -26,6 +26,10 @@ async def crowded(db_session: AsyncSession) -> tuple[SeededRepo, SeededRepo, See
     rollback brings it back) and sequential scans are made unattractive.
     """
     await db_session.execute(text("DROP INDEX ix_code_chunks_repo_id"))
+    # The reuse index (embedding_model, content_hash) is also a partial index over embedded
+    # rows. It is no use for this query, but with the other routes removed the planner would
+    # walk it instead of HNSW, so it goes too.
+    await db_session.execute(text("DROP INDEX ix_code_chunks_reuse"))
     await db_session.execute(
         text(
             "SELECT set_config('enable_seqscan', 'off', true),"
