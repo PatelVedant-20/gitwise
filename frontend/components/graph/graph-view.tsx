@@ -117,7 +117,7 @@ function Dependencies({ repoId, settings, change }: DependenciesProps) {
           type="checkbox"
           checked={settings.external}
           onChange={(event) => change({ external: event.target.checked })}
-          className="size-5"
+          className="size-7"
         />
         Show external packages
       </label>
@@ -254,7 +254,7 @@ function Dependencies({ repoId, settings, change }: DependenciesProps) {
             {node?.kind === "file" && node.path !== null ? (
               <Link
                 href={filePageHref(repoId, node.path)}
-                className="underline underline-offset-4"
+                className="inline-block py-1 underline underline-offset-4"
               >
                 Open file
               </Link>

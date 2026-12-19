@@ -197,7 +197,7 @@ function Results({ analysis, repoId }: { analysis: Analysis; repoId: number }) {
         Metrics are computed; the AI only explains them.
       </p>
 
-      <div className="mt-10 grid gap-12 lg:grid-cols-[minmax(0,1fr)_22rem]">
+      <div className="mt-10 grid grid-cols-1 gap-12 lg:grid-cols-[minmax(0,1fr)_22rem]">
         <div className="min-w-0 space-y-12">
           <Section
             title="Tech debt hotspots"

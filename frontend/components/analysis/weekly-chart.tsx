@@ -50,7 +50,7 @@ export function WeeklyChart({ weekly, windowWeeks }: Props) {
         <span>This week</span>
       </div>
       <details className="mt-3">
-        <summary className="cursor-pointer text-sm underline underline-offset-4">
+        <summary className="inline-block cursor-pointer py-1 text-sm underline underline-offset-4">
           Show the numbers as a table
         </summary>
         <div className="mt-3 max-w-md">
