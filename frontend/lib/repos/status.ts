@@ -7,7 +7,7 @@ export type RepoState =
   | { kind: "working"; stage: JobStage; progress: number; browsable: boolean }
   | { kind: "waiting_for_quota"; progress: number; browsable: boolean }
   | { kind: "too_large"; message: string }
-  | { kind: "failed"; message: string };
+  | { kind: "failed"; message: string; browsable: boolean };
 
 const STAGE_LABEL: Record<JobStage, string> = {
   queued: "Queued",
@@ -37,9 +37,11 @@ export function repoState(repo: RepoListItem): RepoState {
     };
   }
   if (job?.stage === "failed" || (!job && repo.status === "failed")) {
+    // The code can still be browsed when only the search index failed (status stays ready).
     return {
       kind: "failed",
       message: job?.error ?? "Indexing failed. Remove it and add it again.",
+      browsable: repo.status === "ready",
     };
   }
   const browsable = repo.status === "ready";
@@ -135,4 +137,38 @@ const LANGUAGE_NAMES: Record<string, string> = {
 /** "typescript" becomes "TypeScript"; unknown names are capitalized. */
 export function languageName(id: string): string {
   return LANGUAGE_NAMES[id] ?? id.charAt(0).toUpperCase() + id.slice(1);
+}
+
+export type Backoff = {
+  updates: number;
+  signature: string;
+  unchanged: number;
+  delay: number;
+};
+export const NO_BACKOFF: Backoff = {
+  updates: -1,
+  signature: "",
+  unchanged: 0,
+  delay: 0,
+};
+
+/**
+ * Advances the poll backoff once per new result. Interval functions are called on every
+ * render, so a call with the same `updates` count returns the delay already chosen.
+ */
+export function backoffStep(
+  previous: Backoff,
+  updates: number,
+  signature: string,
+  waitingForQuota: boolean,
+): Backoff {
+  if (previous.updates === updates && previous.delay > 0) return previous;
+  const unchanged =
+    signature === previous.signature ? previous.unchanged + 1 : 0;
+  return {
+    updates,
+    signature,
+    unchanged,
+    delay: pollDelay(unchanged, waitingForQuota),
+  };
 }

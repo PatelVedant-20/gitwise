@@ -47,7 +47,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           <main id="main" tabIndex={-1}>
             {children}
           </main>
-          <FocusOnNavigate />
+          <Suspense fallback={null}>
+            <FocusOnNavigate />
+          </Suspense>
         </Providers>
       </body>
     </html>
