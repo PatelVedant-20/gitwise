@@ -44,7 +44,7 @@ export function UserMenu({ user }: { user: HeaderUser }) {
         aria-expanded={open}
         aria-controls={panelId}
         onClick={() => setOpen((value) => !value)}
-        className="flex min-h-10 items-center gap-3 rounded-control"
+        className="flex min-h-10 items-center gap-2 rounded-control sm:gap-3"
       >
         <span
           aria-hidden="true"
@@ -53,7 +53,7 @@ export function UserMenu({ user }: { user: HeaderUser }) {
           {user.login.charAt(0)}
         </span>
         <span
-          className="max-w-32 truncate font-medium sm:max-w-48"
+          className="max-w-20 truncate font-medium min-[480px]:max-w-32 sm:max-w-48"
           title={user.login}
         >
           {user.login}

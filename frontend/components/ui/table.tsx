@@ -16,7 +16,7 @@ export function Table({ caption, className, children, ...rest }: TableProps) {
       role="region"
       aria-label={caption}
       tabIndex={0}
-      className="overflow-x-auto"
+      className="relative overflow-x-auto"
     >
       <table
         className={cn("w-full border-collapse text-left", className)}

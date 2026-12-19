@@ -18,10 +18,12 @@ function HeaderFrame({
         <Link
           href={home}
           aria-label="GitWise home"
-          className="flex items-center gap-3 rounded-control"
+          className="flex shrink-0 items-center gap-3 rounded-control"
         >
           <Image src="/logo.png" alt="" width={32} height={32} priority />
-          <span className="text-[17px] font-semibold">GitWise</span>
+          <span className="text-[17px] font-semibold max-[379px]:sr-only">
+            GitWise
+          </span>
         </Link>
         {children}
       </Container>
