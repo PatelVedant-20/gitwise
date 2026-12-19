@@ -1,0 +1,24 @@
+"""Tests and CI must never need a model download or a provider key."""
+
+import subprocess
+import sys
+
+import pytest
+
+from app.core.config import Settings
+
+
+def test_the_reranker_is_off_unless_it_is_turned_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("RERANK_ENABLED", raising=False)
+    assert Settings(_env_file=None).rerank_enabled is False  # type: ignore[call-arg]
+
+
+def test_importing_the_app_does_not_load_the_model_libraries() -> None:
+    """torch and sentence-transformers are heavy and optional (the `rerank` extra)."""
+    code = (
+        "import sys; import app.main; "
+        "bad = [m for m in ('torch', 'sentence_transformers') if m in sys.modules]; "
+        "sys.exit(1 if bad else 0)"
+    )
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
