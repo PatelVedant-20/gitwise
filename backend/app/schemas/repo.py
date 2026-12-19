@@ -99,6 +99,12 @@ class JobOut(BaseModel):
     chunks_capped: int | None = Field(
         default=None, description="Of those, how many were left out only because of the cap."
     )
+    chunks_embedded: int | None = Field(
+        default=None, description="Chunks embedded so far. Null until embedding starts."
+    )
+    chunks_to_embed: int | None = Field(
+        default=None, description="Chunks that will be embedded: the 'y' of 'x of y'."
+    )
 
     @computed_field  # type: ignore[prop-decorator]
     @property

@@ -11,10 +11,15 @@ export type Call = {
 
 export type Overrides = {
   /** Return a response for a request, or undefined to use the default. */
-  handle?: (
-    call: Call,
-  ) =>
-    | { status?: number; json?: unknown; headers?: Record<string, string> }
+  handle?: (call: Call) =>
+    | {
+        status?: number;
+        json?: unknown;
+        /** A raw body with its content type, for an event stream. */
+        body?: string;
+        type?: string;
+        headers?: Record<string, string>;
+      }
     | undefined;
   /** Text sent for a chat question: the streamed answer. */
   answer?: string;
@@ -253,10 +258,10 @@ export async function mockApi(
         status: custom.status ?? 200,
         headers: {
           ...CORS,
-          "Content-Type": "application/json",
+          "Content-Type": custom.type ?? "application/json",
           ...custom.headers,
         },
-        body: JSON.stringify(custom.json ?? {}),
+        body: custom.body ?? JSON.stringify(custom.json ?? {}),
       });
     }
     const out = defaults(call, overrides, saved);

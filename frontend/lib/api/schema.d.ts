@@ -961,6 +961,16 @@ export interface components {
              */
             chunks_capped?: number | null;
             /**
+             * Chunks Embedded
+             * @description Chunks embedded so far. Null until embedding starts.
+             */
+            chunks_embedded?: number | null;
+            /**
+             * Chunks To Embed
+             * @description Chunks that will be embedded: the 'y' of 'x of y'.
+             */
+            chunks_to_embed?: number | null;
+            /**
              * Too Large
              * @description True when the repository was refused for its size or file count.
              */

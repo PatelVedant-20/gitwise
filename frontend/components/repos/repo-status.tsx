@@ -1,5 +1,5 @@
 import { StatusDot } from "@/components/ui/status-dot";
-import { stageLabel, type RepoState } from "@/lib/repos/status";
+import { chunkText, stageLabel, type RepoState } from "@/lib/repos/status";
 
 function ProgressBar({
   label,
@@ -51,7 +51,9 @@ export function RepoStatus({
           <StatusDot tone="warn">Waiting for quota</StatusDot>
           <ProgressBar
             label={`${name} indexing progress`}
-            text={`Embedding paused for quota, ${state.progress}%`}
+            text={`Embedding paused for quota, ${
+              state.chunks ? `${chunkText(state.chunks)}, ` : ""
+            }${state.progress}%`}
             value={state.progress}
           />
         </div>
@@ -60,7 +62,9 @@ export function RepoStatus({
       return (
         <ProgressBar
           label={`${name} indexing progress`}
-          text={`${stageLabel(state.stage)}, ${state.progress}%`}
+          text={`${stageLabel(state.stage)}, ${
+            state.chunks ? `${chunkText(state.chunks)}, ` : ""
+          }${state.progress}%`}
           value={state.progress}
         />
       );

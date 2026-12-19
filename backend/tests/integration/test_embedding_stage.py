@@ -794,3 +794,59 @@ def test_the_waiting_message_names_the_limit_and_the_resume_time() -> None:
     assert "in about 2 hours (around 15:00 UTC)" in waiting_message(
         QuotaPaused(7200, 1, 2, "provider"), now
     )
+
+
+# ---- embedding progress as counts ---------------------------------------------------------
+
+
+async def test_every_batch_reports_chunks_done_out_of_the_chunks_to_embed(
+    committed_job: int, session_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    events = Events()
+    await run_job(session_factory, committed_job, FakeEmbeddingProvider(), events)
+
+    counted = [e for e in events.events if e.chunks_embedded is not None]
+    totals = {e.chunks_to_embed for e in counted}
+    assert len(totals) == 1 and None not in totals
+    (total,) = totals
+    done = [e.chunks_embedded for e in counted if e.stage == "embedding"]
+    assert done[0] == 0 and done[-1] == total  # Starts at nothing, ends with everything
+    assert done == sorted(done) and len(set(done)) == len(done)  # One event per step forward
+    assert len(done) > 2  # Several batches, so the count moved before the end
+
+    job, _, embedded, coverage_total = await state(session_factory, committed_job)
+    assert (job.chunks_embedded, job.chunks_to_embed) == (total, total)
+    assert embedded == coverage_total == total
+    assert events.events[-1].stage == "done" and events.events[-1].chunks_embedded == total
+
+
+async def test_the_pause_notice_keeps_the_counts_so_the_page_can_show_where_it_stopped(
+    committed_job: int, session_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    events = Events()
+    with pytest.raises(QuotaPaused):
+        await run_job(
+            session_factory,
+            committed_job,
+            FakeEmbeddingProvider(fail_after=6, bucket="rpd", retry_after=600),
+            events,
+        )
+    last = events.events[-1]
+    assert last.error_code == "waiting_for_quota" and "daily" in (last.error or "")
+    assert last.chunks_embedded == 6 and (last.chunks_to_embed or 0) > 6
+
+    job, _, _, _ = await state(session_factory, committed_job)
+    assert (job.chunks_embedded, job.chunks_to_embed) == (
+        last.chunks_embedded,
+        last.chunks_to_embed,
+    )
+
+
+async def test_a_job_that_embeds_nothing_has_no_counts(
+    committed_job: int, session_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    events = Events()
+    await run_job(session_factory, committed_job, None, events)  # No embedding configured
+    job, _, _, _ = await state(session_factory, committed_job)
+    assert (job.chunks_embedded, job.chunks_to_embed) == (None, None)
+    assert all(e.chunks_embedded is None for e in events.events)

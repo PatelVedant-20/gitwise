@@ -147,6 +147,8 @@ async def test_get_job(client: AsyncClient, db_session: AsyncSession) -> None:
         "chunks_total": None,
         "chunks_keyword_only": None,
         "chunks_capped": None,
+        "chunks_embedded": None,
+        "chunks_to_embed": None,
         "too_large": False,
     }
 
