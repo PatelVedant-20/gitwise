@@ -1,4 +1,4 @@
-"""GET /repos with the job, chunk count, languages and description of each repo."""
+"""GET /repos and GET /repos/{id} with the job, chunk count, languages and description."""
 
 from collections.abc import Iterator
 from typing import Any
@@ -136,6 +136,113 @@ async def test_another_users_repos_never_appear(
     assert [item["id"] for item in await listed(client)] == [mine.id]
     response = await client.get("/api/v1/repos", headers=OTHER)
     assert [item["name"] for item in response.json()["items"]] == ["theirs"]
+
+
+async def test_one_repo_has_the_same_shape_as_a_list_row(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    me = await make_user(db_session, 601)
+    seeded = await seed_repo(db_session, "detail", ["a = 1", "b = 2"])
+    db_session.add_all(
+        [
+            UserRepo(user_id=me.id, repo_id=seeded.repo_id),
+            IngestionJob(repo_id=seeded.repo_id, stage=JobStage.DONE, progress=100),
+            RepoSummary(repo_id=seeded.repo_id, summary="A tiny service. It does little."),
+        ]
+    )
+    await db_session.flush()
+
+    (row,) = await listed(client)
+    response = await client.get(f"/api/v1/repos/{seeded.repo_id}", headers=ME)
+    assert response.status_code == 200
+    assert response.json() == row
+    assert response.json()["job"]["stage"] == "done"
+    assert response.json()["description"] == "A tiny service."
+
+
+async def test_one_repo_reports_a_running_job_a_quota_pause_and_too_large(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    me = await make_user(db_session, 601)
+    running, running_job = await make_repo(db_session, me, "running", status=RepoStatus.INDEXING)
+    waiting, waiting_job = await make_repo(db_session, me, "waiting", status=RepoStatus.READY)
+    waiting_job.error_code = "waiting_for_quota"
+    big, big_job = await make_repo(db_session, me, "big", status=RepoStatus.FAILED)
+    big_job.stage, big_job.error_code = JobStage.FAILED, "repo_too_large"
+    await db_session.flush()
+
+    async def detail(repo: Repository) -> dict[str, Any]:
+        response = await client.get(f"/api/v1/repos/{repo.id}", headers=ME)
+        assert response.status_code == 200
+        body: dict[str, Any] = response.json()
+        return body
+
+    assert (await detail(running))["job"]["id"] == running_job.id
+    assert (await detail(running))["job"]["stage"] == "embedding"
+    assert (await detail(waiting))["job"]["error_code"] == "waiting_for_quota"
+    assert (await detail(big))["job"]["too_large"] is True
+
+
+async def test_one_repo_without_a_job_row_has_a_null_job(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    me = await make_user(db_session, 601)
+    repo = Repository(
+        owner="o",
+        name="nojob",
+        default_branch="main",
+        commit_sha="e" * 40,
+        status=RepoStatus.QUEUED,
+    )
+    db_session.add(repo)
+    await db_session.flush()
+    db_session.add(UserRepo(user_id=me.id, repo_id=repo.id))
+    await db_session.flush()
+
+    response = await client.get(f"/api/v1/repos/{repo.id}", headers=ME)
+    assert response.status_code == 200
+    assert response.json()["job"] is None
+    assert response.json()["chunk_count"] == 0 and response.json()["languages"] == []
+
+
+async def test_one_repo_access_follows_the_same_rules_as_before(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    me = await make_user(db_session, 601)
+    await make_user(db_session, 602)
+    private_to_me, _ = await make_repo(db_session, me, "mine", status=RepoStatus.QUEUED)
+    public, _ = await make_repo(db_session, me, "public", status=RepoStatus.READY)
+    await db_session.flush()
+
+    # Someone else cannot see a repo that is not indexed yet, and gets a plain 404.
+    hidden = await client.get(f"/api/v1/repos/{private_to_me.id}", headers=OTHER)
+    assert hidden.status_code == 404 and hidden.json()["error"]["code"] == "not_found"
+    # An indexed (public) repo stays readable by any signed-in user.
+    shared = await client.get(f"/api/v1/repos/{public.id}", headers=OTHER)
+    assert shared.status_code == 200 and shared.json()["id"] == public.id
+    # A repo that does not exist is the same 404, and no token is a 401.
+    assert (await client.get("/api/v1/repos/999999", headers=ME)).status_code == 404
+    assert (await client.get(f"/api/v1/repos/{public.id}")).status_code == 401
+
+
+async def test_loading_one_repo_takes_one_query_however_much_it_has(
+    client: AsyncClient, db_session: AsyncSession, statements: list[str]
+) -> None:
+    me = await make_user(db_session, 601)
+    seeded = await seed_repo(db_session, "wide", [f"v{i} = {i}" for i in range(20)])
+    db_session.add_all(
+        [
+            UserRepo(user_id=me.id, repo_id=seeded.repo_id),
+            IngestionJob(repo_id=seeded.repo_id, stage=JobStage.DONE, progress=100),
+        ]
+    )
+    await db_session.flush()
+    await client.get(f"/api/v1/repos/{seeded.repo_id}", headers=ME)  # creates the user row
+    statements.clear()
+    await client.get(f"/api/v1/repos/{seeded.repo_id}", headers=ME)
+    selects = [sql for sql in statements if sql.lstrip().upper().startswith("SELECT")]
+    # One for the signed-in user, one for the repository and everything beside it.
+    assert len(selects) == 2
 
 
 @pytest.fixture

@@ -7,8 +7,9 @@ file count), writes two rows and publishes one task.
 import logging
 import re
 from dataclasses import dataclass
+from typing import Any
 
-from sqlalchemy import ColumnElement, delete, exists, func, or_, select, true
+from sqlalchemy import ColumnElement, Select, delete, exists, func, or_, select, true
 from sqlalchemy.dialects.postgresql import aggregate_order_by, insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -222,18 +223,13 @@ def short_description(summary: str | None) -> str | None:
     return first[:DESCRIPTION_CHARS].rsplit(" ", 1)[0].rstrip(",;:") + "\u2026"
 
 
-async def list_repos(
-    session: AsyncSession, user: User, limit: int, offset: int
-) -> tuple[list[RepoListItem], int]:
-    """The user's repos, newest link first, with job, chunk count, languages and description.
+def _enriched_select() -> Select[Any]:
+    """Repository with its job, chunk count, top languages and the start of its summary.
 
-    One query: the job and summary are joins, the chunk count is a correlated count over an
-    indexed column, and the languages come from a lateral subquery, so cost does not grow with
-    the number of repos per page beyond the page size itself.
+    The job and summary are joins, the chunk count is a correlated count over an indexed
+    column, and the languages come from a lateral subquery, so one statement serves a whole
+    page and cost does not grow with the number of repos beyond the page size itself.
     """
-    mine = UserRepo.user_id == user.id
-    total = await session.scalar(select(func.count()).select_from(UserRepo).where(mine))
-
     per_language = (
         select(FileNode.language.label("language"), func.sum(FileNode.loc).label("loc"))
         .where(
@@ -264,7 +260,7 @@ async def list_repos(
         .correlate(Repository)
         .scalar_subquery()
     )
-    rows = await session.execute(
+    return (
         select(
             Repository,
             IngestionJob,
@@ -272,26 +268,55 @@ async def list_repos(
             languages.c.names,
             func.left(RepoSummary.summary, DESCRIPTION_CHARS * 4),
         )
-        .join(UserRepo, UserRepo.repo_id == Repository.id)
         .outerjoin(IngestionJob, IngestionJob.repo_id == Repository.id)
         .outerjoin(RepoSummary, RepoSummary.repo_id == Repository.id)
         .outerjoin(languages, true())
+    )
+
+
+def _list_item(
+    repo: Repository,
+    job: IngestionJob | None,
+    chunks: int | None,
+    names: list[str] | None,
+    summary: str | None,
+) -> RepoListItem:
+    return RepoListItem(
+        **RepoOut.model_validate(repo).model_dump(),
+        job=JobOut.model_validate(job) if job is not None else None,
+        chunk_count=chunks or 0,
+        languages=names or [],
+        description=short_description(summary),
+    )
+
+
+async def list_repos(
+    session: AsyncSession, user: User, limit: int, offset: int
+) -> tuple[list[RepoListItem], int]:
+    """The user's repos, newest link first, with job, chunk count, languages and description."""
+    mine = UserRepo.user_id == user.id
+    total = await session.scalar(select(func.count()).select_from(UserRepo).where(mine))
+    rows = await session.execute(
+        _enriched_select()
+        .join(UserRepo, UserRepo.repo_id == Repository.id)
         .where(mine)
         .order_by(UserRepo.created_at.desc(), Repository.id.desc())
         .limit(limit)
         .offset(offset)
     )
-    items = [
-        RepoListItem(
-            **RepoOut.model_validate(repo).model_dump(),
-            job=JobOut.model_validate(job) if job is not None else None,
-            chunk_count=chunks or 0,
-            languages=names or [],
-            description=short_description(summary),
+    return [_list_item(*row) for row in rows], total or 0
+
+
+async def get_repo_detail(session: AsyncSession, user: User, repo_id: int) -> RepoListItem:
+    """One repo the user can read, in the same shape as a list row."""
+    row = (
+        await session.execute(
+            _enriched_select().where(Repository.id == repo_id, _readable_by(user))
         )
-        for repo, job, chunks, names, summary in rows
-    ]
-    return items, total or 0
+    ).first()
+    if row is None:
+        raise _not_found("Repository")
+    return _list_item(*row)
 
 
 async def get_repo(session: AsyncSession, user: User, repo_id: int) -> Repository:

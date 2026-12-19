@@ -64,10 +64,10 @@ async def list_repos(
     )
 
 
-@router.get("/{repo_id}", response_model=RepoOut, responses=error_responses(401, 404, 422))
-async def get_repo(repo_id: int, user: CurrentUser, session: DbSession) -> RepoOut:
-    repo = await repos_service.get_repo(session, user, repo_id)
-    return RepoOut.model_validate(repo)
+@router.get("/{repo_id}", response_model=RepoListItem, responses=error_responses(401, 404, 422))
+async def get_repo(repo_id: int, user: CurrentUser, session: DbSession) -> RepoListItem:
+    """One repo, with its job, chunk count, languages and description, like a list row."""
+    return await repos_service.get_repo_detail(session, user, repo_id)
 
 
 @router.delete(
