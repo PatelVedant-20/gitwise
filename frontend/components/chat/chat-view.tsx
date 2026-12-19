@@ -93,7 +93,7 @@ export function ChatView() {
     history.error instanceof ApiError && history.error.isNotFound;
 
   return (
-    <div className="grid gap-10 lg:grid-cols-[17rem_minmax(0,1fr)] lg:gap-0">
+    <div className="grid grid-cols-1 gap-10 lg:grid-cols-[17rem_minmax(0,1fr)] lg:gap-0">
       <aside
         aria-label="Conversations"
         className="lg:border-r lg:border-rule lg:pr-8"
