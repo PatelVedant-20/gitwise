@@ -1,4 +1,5 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { FilesView } from "@/components/files/files-view";
@@ -18,10 +19,19 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("@/lib/api/endpoints", async (original) => {
   const real = await original<typeof import("@/lib/api/endpoints")>();
-  return { ...real, api: { ...real.api, getTree: vi.fn(), getFile: vi.fn() } };
+  return {
+    ...real,
+    api: {
+      ...real.api,
+      getTree: vi.fn(),
+      getFile: vi.fn(),
+      explainFile: vi.fn(),
+    },
+  };
 });
 const getTree = vi.mocked(api.getTree);
 const getFile = vi.mocked(api.getFile);
+const explainFile = vi.mocked(api.explainFile);
 
 const f = (path: string): TreeNode => ({
   name: path.split("/").pop()!,
@@ -306,5 +316,199 @@ describe("FilesView, file", () => {
     view();
     const region = await screen.findByRole("region", { name: "big.py" });
     expect(region.querySelectorAll("[data-line]").length).toBeLessThan(300);
+  });
+});
+
+const explanation = (over: object = {}) => ({
+  path: "app/service.py",
+  explanation: "This module prices an order with `order_total`.",
+  model: "m",
+  cached: false,
+  generated_at: null,
+  ...over,
+});
+
+describe("FilesView, explain", () => {
+  beforeEach(() => {
+    search = "path=app%2Fservice.py";
+  });
+
+  it("asks only when the button is pressed, then shows the explanation and hides the button", async () => {
+    explainFile.mockResolvedValue(explanation());
+    view();
+    await screen.findByRole("region", { name: "app/service.py" });
+    expect(explainFile).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Explain file" }));
+    expect(await screen.findByText("AI explanation")).toBeInTheDocument();
+    expect(explainFile).toHaveBeenCalledExactlyOnceWith(3, "app/service.py");
+    expect(screen.getByText("order_total").tagName).toBe("CODE");
+    expect(screen.getByText("Explanation ready.")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Explain file" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows a loading state while the explanation is being written", async () => {
+    explainFile.mockReturnValue(new Promise(() => undefined));
+    view();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Explain file" }),
+    );
+    expect(await screen.findByText("Explaining this file")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Explaining…" }),
+    ).toBeInTheDocument();
+  });
+
+  it("says when the result was saved earlier", async () => {
+    explainFile.mockResolvedValue(explanation({ cached: true }));
+    view();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Explain file" }),
+    );
+    expect(
+      await screen.findByText(/Saved from an earlier request/),
+    ).toBeInTheDocument();
+  });
+
+  it.each([
+    [404, /not in the index/],
+    [422, /cannot be explained/],
+    [429, /Try again in 30 seconds/],
+    [503, /not available right now/],
+  ])("explains a %i and lets the person try again", async (status, message) => {
+    explainFile.mockRejectedValueOnce(
+      new ApiError({
+        status,
+        code: "x",
+        message: "raw",
+        retryAfterSeconds: status === 429 ? 30 : undefined,
+      }),
+    );
+    view();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Explain file" }),
+    );
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(screen.getByText("Could not explain this file")).toBeInTheDocument();
+
+    explainFile.mockResolvedValue(explanation());
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("AI explanation")).toBeInTheDocument();
+    expect(explainFile).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the explanation when the same file is opened again", async () => {
+    explainFile.mockResolvedValue(explanation());
+    const first = view();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Explain file" }),
+    );
+    await screen.findByText("AI explanation");
+    // Same query client, so the same cache.
+    first.rerender(
+      <QueryClientProvider client={first.client}>
+        <RepoProvider
+          value={{ repo: makeRepo({ id: 3 }), mode: "static" as never }}
+        >
+          <FilesView />
+        </RepoProvider>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText("AI explanation")).toBeInTheDocument();
+    expect(explainFile).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("FilesView, lines and links", () => {
+  beforeEach(() => {
+    search = "path=app%2Fservice.py";
+  });
+
+  it("selecting a line number sets the address hash, and Shift extends it", async () => {
+    const { container } = view();
+    await screen.findByRole("region", { name: "app/service.py" });
+    const gutter = (n: number) =>
+      container.querySelector(`[data-line="${n}"] > span`)!;
+    await userEvent.click(gutter(8));
+    expect(window.location.hash).toBe("#L8");
+    expect(
+      await screen.findByRole("button", { name: "Copy link to L8" }),
+    ).toBeInTheDocument();
+    fireEvent.click(gutter(13), { shiftKey: true });
+    expect(window.location.hash).toBe("#L8-L13");
+    await waitFor(() =>
+      expect(container.querySelectorAll("[data-cited]")).toHaveLength(6),
+    );
+    expect(
+      screen.getByRole("button", { name: "Copy link to L8-L13" }),
+    ).toBeInTheDocument();
+  });
+
+  it("selects lines from the keyboard with the Lines box, and rejects bad input", async () => {
+    view();
+    await screen.findByRole("region", { name: "app/service.py" });
+    const box = screen.getByRole("textbox", { name: "Lines" });
+    await userEvent.type(box, "8-13{Enter}");
+    expect(window.location.hash).toBe("#L8-L13");
+    await userEvent.clear(box);
+    await userEvent.type(box, "500{Enter}");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /inside this file.*19 lines/,
+    );
+    expect(box).toHaveAttribute("aria-invalid", "true");
+    expect(window.location.hash).toBe("#L8-L13");
+    await userEvent.clear(box);
+    await userEvent.keyboard("{Enter}");
+    expect(window.location.hash).toBe("");
+  });
+
+  it("copies the link with the selected lines and confirms it for everyone", async () => {
+    window.location.hash = "#L8-L13";
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    view();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Copy link to L8-L13" }),
+    );
+    expect(writeText).toHaveBeenCalledWith(
+      expect.stringMatching(/^http.*#L8-L13$/),
+    );
+    expect(
+      await screen.findByText("Link copied to lines 8 to 13."),
+    ).toBeInTheDocument();
+    expect(
+      screen
+        .getByText("Link copied to lines 8 to 13.")
+        .closest("[role=status]"),
+    ).not.toBeNull();
+  });
+
+  it("falls back to a box to copy from when the clipboard is blocked", async () => {
+    window.location.hash = "#L12";
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: vi.fn().mockRejectedValue(new Error("denied")) },
+      configurable: true,
+    });
+    view();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Copy link to L12" }),
+    );
+    const box = await screen.findByRole("textbox", {
+      name: /Copy this link yourself/,
+    });
+    expect((box as HTMLInputElement).value).toMatch(/#L12$/);
+    expect(box).toHaveAttribute("readonly");
+    expect(screen.queryByText(/Link copied/)).not.toBeInTheDocument();
+  });
+
+  it("copies a plain file link when nothing is selected", async () => {
+    view();
+    expect(
+      await screen.findByRole("button", { name: "Copy link to file" }),
+    ).toBeInTheDocument();
   });
 });
