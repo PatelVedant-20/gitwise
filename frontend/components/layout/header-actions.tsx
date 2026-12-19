@@ -31,11 +31,11 @@ export function HeaderActions({ user }: { user: HeaderUser | null }) {
 
   const onRepos = pathname === "/repos" || pathname.startsWith("/repos/");
   return (
-    <nav aria-label="Main" className="flex items-center gap-4 sm:gap-6">
+    <nav aria-label="Main" className="flex min-w-0 items-center gap-3 sm:gap-6">
       <Link
         href="/repos"
         aria-current={onRepos ? "page" : undefined}
-        className={`rounded-control font-medium ${onRepos ? underlined : ""}`}
+        className={`shrink-0 rounded-control font-medium ${onRepos ? underlined : ""}`}
       >
         Repositories
       </Link>
