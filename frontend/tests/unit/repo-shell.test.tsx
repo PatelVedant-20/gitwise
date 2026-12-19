@@ -224,12 +224,19 @@ describe("RepoShell", () => {
       }),
     );
     renderShell();
+    expect(await screen.findByText("Too large")).toBeInTheDocument();
+    // The label and its title appear once, in the header. The section only explains.
+    expect(screen.getAllByText("Too large")).toHaveLength(1);
+    expect(screen.getAllByText("This repository is too large")).toHaveLength(1);
+    const section = screen
+      .getByRole("heading", { name: "Chat" })
+      .closest("section") as HTMLElement;
     expect(
-      (await screen.findAllByText("This repository is too large")).length,
-    ).toBeGreaterThan(0);
-    expect(screen.getAllByText("Over the 50 MB limit.").length).toBeGreaterThan(
-      0,
-    );
+      within(section).getByText(
+        /Over the 50 MB limit\. Try a smaller repository\./,
+      ),
+    ).toBeInTheDocument();
+    expect(within(section).queryByText(/too large/i)).not.toBeInTheDocument();
   });
 
   it("says when the repository is not found", async () => {
