@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { IBM_Plex_Mono, IBM_Plex_Sans, Newsreader } from "next/font/google";
+import { Providers } from "@/components/providers";
 import { SkipLink } from "@/components/ui/skip-link";
 import "./globals.css";
 
@@ -35,7 +36,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     >
       <body>
         <SkipLink />
-        {children}
+        <Providers>{children}</Providers>
       </body>
     </html>
   );
