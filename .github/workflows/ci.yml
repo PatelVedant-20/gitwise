@@ -35,6 +35,8 @@ jobs:
           --health-retries 10
     env:
       TEST_DATABASE_URL: postgresql+asyncpg://gitwise:gitwise@localhost:5432/gitwise_test
+      # The reranker model is a large download and the extra is not installed in CI.
+      RERANK_ENABLED: "false"
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6

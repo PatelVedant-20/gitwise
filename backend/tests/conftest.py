@@ -32,6 +32,9 @@ from app.db.session import get_db
 from app.main import create_app
 from app.models import FileNode, Repository, User
 from app.services.github import GitHubClient, build_http_client
+from app.services.llm import LLMClient
+from tests.fake_embeddings import FakeEmbeddingProvider
+from tests.fake_llm import FakeCompleter
 
 TEST_DATABASE_URL = os.getenv(
     "TEST_DATABASE_URL", "postgresql+asyncpg://gitwise:gitwise@localhost:5433/gitwise_test"
@@ -103,6 +106,31 @@ async def db_session(test_database_url: str) -> AsyncIterator[AsyncSession]:
 @pytest.fixture
 def fake_embedder() -> Callable[[str], list[float]]:
     return fake_embedding
+
+
+@pytest.fixture
+def fake_embedding_provider() -> FakeEmbeddingProvider:
+    """An embedding provider that never touches the network (hash of the text to a vector)."""
+    return FakeEmbeddingProvider()
+
+
+@pytest.fixture
+def fake_llm() -> Callable[..., tuple[LLMClient, FakeCompleter]]:
+    """Builds a model client over scripted behaviour per model name. No network.
+
+    `fake_llm({"gemini/x": chunks_or_response, "groq/y": ...})` returns the client and the
+    completer that records every call. The first name is the primary, the second the fallback.
+    """
+
+    def build(behaviours: dict[str, Any]) -> tuple[LLMClient, FakeCompleter]:
+        names = list(behaviours)
+        settings = get_settings().model_copy(
+            update={"llm_model": names[0], "llm_fallback": names[1] if len(names) > 1 else ""}
+        )
+        completer = FakeCompleter(behaviours)
+        return LLMClient(settings=settings, completer=completer), completer
+
+    return build
 
 
 @pytest.fixture
