@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { GraphView } from "@/components/graph/graph-view";
 import { TabGate } from "@/components/repos/tab-gate";
 
 export const metadata: Metadata = { title: "Graph" };
@@ -6,10 +7,8 @@ export const metadata: Metadata = { title: "Graph" };
 export default function Page() {
   return (
     <TabGate section="graph" title="Graph">
-      <h2 className="font-heading text-section">Graph</h2>
-      <p className="mt-3 max-w-xl text-muted">
-        The dependency graph is built in a later step.
-      </p>
+      <h2 className="sr-only">Graph</h2>
+      <GraphView />
     </TabGate>
   );
 }
