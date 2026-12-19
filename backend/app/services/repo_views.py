@@ -32,6 +32,7 @@ from app.schemas.views import (
 from app.services import repos as repos_service
 from app.services.analysis_run import read_run_state
 from app.services.architecture import compute_architecture, load_stored
+from app.services.explain import load_finding_notes
 from app.services.files import read_file_text
 from app.services.graph_data import load_graph_inputs
 
@@ -141,6 +142,7 @@ async def get_analysis(
         hotspots=load(AnalysisKind.HOTSPOTS, HotspotReport),
         risk=load(AnalysisKind.RISK, RiskReport),
         updated_at={kind.value: created for kind, (_, created) in stored.items()},
+        notes=await load_finding_notes(session, repo),
     )
 
 
