@@ -3,8 +3,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { ApiError } from "@/lib/api/error";
+import { connectApiToSession } from "@/lib/auth/client-session";
 
 const RETRIES = 2;
+
+// Wire the API client to the session before any component can make a request. An effect
+// would be too late: child effects, where queries start, run before a parent's.
+if (typeof window !== "undefined") connectApiToSession();
 
 function makeQueryClient() {
   return new QueryClient({

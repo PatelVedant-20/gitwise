@@ -2,8 +2,8 @@ import { apiBaseUrl } from "@/lib/env";
 import { errorFromResponse, networkError, unexpectedResponse } from "./error";
 
 export type ApiConfig = {
-  /** The current access token, or null when signed out. Held in memory by the session. */
-  getToken: () => string | null;
+  /** The current access token, or null when signed out. May wait for a fresh one. */
+  getToken: () => string | null | Promise<string | null>;
   /** Asks the session for a fresh token. Called at most once per failed request. */
   refreshToken?: () => Promise<string | null>;
   /** Called when a request is still unauthorized after a refresh. */
@@ -79,7 +79,7 @@ export async function apiFetch(
   path: string,
   options: RequestOptions = {},
 ): Promise<Response> {
-  let response = await send(path, options, config.getToken());
+  let response = await send(path, options, await config.getToken());
 
   if (response.status === 401) {
     const fresh = await refreshOnce();

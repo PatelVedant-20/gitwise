@@ -10,15 +10,18 @@
     "typecheck": "next typegen && tsc --noEmit",
     "test": "vitest run",
     "contrast": "node scripts/contrast.mjs",
-    "api:types": "node scripts/api-types.mjs"
+    "api:types": "node scripts/api-types.mjs",
+    "check:auth": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/check-backend-auth.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
     "@tanstack/react-query": "^5.108.8",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",
+    "jose": "^6.3.1",
     "lucide-react": "^1.91.0",
     "next": "16.5.1",
+    "next-auth": "5.0.0-beta.32",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "shadcn": "^4.24.1",

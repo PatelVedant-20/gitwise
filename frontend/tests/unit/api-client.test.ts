@@ -22,6 +22,15 @@ describe("apiJson", () => {
     expect(headers.get("Accept")).toBe("application/json");
   });
 
+  it("waits for a token that has to be fetched first", async () => {
+    configureApi({ getToken: async () => "late-token" });
+    const mock = mockFetch(reply({ body: {} }));
+    await apiJson("/api/v1/me");
+    expect(lastRequest(mock).headers.get("Authorization")).toBe(
+      "Bearer late-token",
+    );
+  });
+
   it("omits Authorization when signed out", async () => {
     configureApi({ getToken: () => null });
     const mock = mockFetch(reply({ body: {} }));
