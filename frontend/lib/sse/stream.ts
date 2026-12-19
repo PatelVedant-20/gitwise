@@ -1,4 +1,4 @@
-import { apiFetch } from "@/lib/api/client";
+import { apiFetch, type RequestOptions } from "@/lib/api/client";
 import { SseParser, type SseEvent } from "./parser";
 
 /** Reads a streaming response and yields each event as it completes. Stops on abort. */
@@ -41,7 +41,7 @@ export async function* readEvents(
 export async function openEventStream(
   path: string,
   signal?: AbortSignal,
-  init: Omit<RequestInit, "signal"> = {},
+  init: Omit<RequestOptions, "signal"> = {},
 ): Promise<AsyncGenerator<SseEvent, void, void>> {
   const headers = new Headers(init.headers);
   headers.set("Accept", "text/event-stream");

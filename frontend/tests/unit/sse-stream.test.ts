@@ -110,6 +110,23 @@ describe("openEventStream", () => {
     expect(headers.get("Accept")).toBe("text/event-stream");
   });
 
+  it("can POST a JSON body, as the chat does", async () => {
+    configureApi({ getToken: () => "tok" });
+    const fetchMock = mockFetch(response(streamOf(["data: x\n\n"])));
+    await collect(
+      await openEventStream("/api/v1/repos/3/chat", undefined, {
+        method: "POST",
+        json: { message: "hi" },
+      }),
+    );
+    const [, init] = fetchMock.mock.calls[0];
+    expect(init?.method).toBe("POST");
+    expect(init?.body).toBe(JSON.stringify({ message: "hi" }));
+    const headers = new Headers(init?.headers);
+    expect(headers.get("Content-Type")).toBe("application/json");
+    expect(headers.get("Accept")).toBe("text/event-stream");
+  });
+
   it("refreshes an expired token once and reconnects", async () => {
     const refresh = vi.fn().mockResolvedValue("fresh");
     configureApi({ getToken: () => "old", refreshToken: refresh });
