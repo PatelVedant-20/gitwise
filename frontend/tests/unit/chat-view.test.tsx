@@ -232,7 +232,7 @@ describe("ChatView, new chat", () => {
     });
     expect(
       await screen.findByRole("button", {
-        name: "app/service.py, lines 2 to 3",
+        name: "app/service.py:L2-L3, lines 2 to 3",
       }),
     ).toBeInTheDocument();
     expect(screen.queryByText(/L99/)).not.toBeInTheDocument();
@@ -312,7 +312,7 @@ describe("ChatView, saved conversation", () => {
     ).toBeInTheDocument();
     expect(
       await screen.findByRole("button", {
-        name: "app/service.py, lines 2 to 3",
+        name: "app/service.py:L2-L3, lines 2 to 3",
       }),
     ).toBeInTheDocument();
     expect(getHistory).toHaveBeenCalledWith(3, 8);
