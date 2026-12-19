@@ -2,11 +2,13 @@ import re
 from datetime import datetime
 from urllib.parse import urlparse
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
 
 from app.models import JobStage, RepoStatus
 
 GITHUB_HOST = "github.com"
+# The job error_code for a repository over the size or file limits.
+TOO_LARGE_CODE = "repo_too_large"
 # GitHub logins: alphanumerics and single hyphens, up to 39 characters.
 _OWNER_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
 _REPO_RE = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
@@ -83,9 +85,29 @@ class JobOut(BaseModel):
     repo_id: int
     stage: JobStage
     progress: int
-    # Set when stage is "failed". Switch on the code; the message is for display.
+    # Set when stage is "failed", or while embedding waits for quota (`waiting_for_quota`).
+    # Switch on the code; the message is for display.
     error_code: str | None
     error: str | None
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def too_large(self) -> bool:
+        """True when the repository was refused for its size or file count."""
+        return self.error_code == TOO_LARGE_CODE
+
+
+class RepoListItem(RepoOut):
+    """A repository in the user's list, with what the dashboard shows beside it."""
+
+    job: JobOut | None = Field(description="The import job: stage, progress and any message.")
+    chunk_count: int
+    languages: list[str] = Field(
+        description="Up to three programming languages by lines of code, largest first."
+    )
+    description: str | None = Field(
+        description="First sentence of the stored summary. Null until a summary exists."
+    )
 
 
 class ImportResponse(BaseModel):

@@ -5,17 +5,28 @@ file count), writes two rows and publishes one task.
 """
 
 import logging
+import re
 from dataclasses import dataclass
 
-from sqlalchemy import ColumnElement, delete, exists, func, or_, select
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy import ColumnElement, delete, exists, func, or_, select, true
+from sqlalchemy.dialects.postgresql import aggregate_order_by, insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.core.errors import AppError
-from app.models import IngestionJob, JobStage, Repository, RepoStatus, User, UserRepo
-from app.schemas.repo import RepoCreate
+from app.models import (
+    CodeChunk,
+    FileNode,
+    IngestionJob,
+    JobStage,
+    Repository,
+    RepoStatus,
+    RepoSummary,
+    User,
+    UserRepo,
+)
+from app.schemas.repo import JobOut, RepoCreate, RepoListItem, RepoOut
 from app.services.github import GitHubClient
 from app.workers.queue import EnqueueIngest
 
@@ -194,20 +205,93 @@ def _not_found(what: str) -> AppError:
     return AppError("not_found", f"{what} not found.", 404)
 
 
+# Text and data formats that are indexed but are not what people mean by a repo's language.
+NON_PROGRAMMING = ("markdown", "json", "yaml", "toml", "text")
+LANGUAGES_SHOWN = 3
+DESCRIPTION_CHARS = 140
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s")
+
+
+def short_description(summary: str | None) -> str | None:
+    """The first sentence of a summary, shortened at a word boundary if it is long."""
+    if not summary or not summary.strip():
+        return None
+    first: str = _SENTENCE_END.split(" ".join(summary.split()), maxsplit=1)[0]
+    if len(first) <= DESCRIPTION_CHARS:
+        return first
+    return first[:DESCRIPTION_CHARS].rsplit(" ", 1)[0].rstrip(",;:") + "\u2026"
+
+
 async def list_repos(
     session: AsyncSession, user: User, limit: int, offset: int
-) -> tuple[list[Repository], int]:
+) -> tuple[list[RepoListItem], int]:
+    """The user's repos, newest link first, with job, chunk count, languages and description.
+
+    One query: the job and summary are joins, the chunk count is a correlated count over an
+    indexed column, and the languages come from a lateral subquery, so cost does not grow with
+    the number of repos per page beyond the page size itself.
+    """
     mine = UserRepo.user_id == user.id
     total = await session.scalar(select(func.count()).select_from(UserRepo).where(mine))
-    rows = await session.scalars(
-        select(Repository)
+
+    per_language = (
+        select(FileNode.language.label("language"), func.sum(FileNode.loc).label("loc"))
+        .where(
+            FileNode.repo_id == Repository.id,
+            FileNode.language.is_not(None),
+            FileNode.language.not_in(NON_PROGRAMMING),
+            FileNode.loc > 0,
+        )
+        .group_by(FileNode.language)
+        .order_by(func.sum(FileNode.loc).desc(), FileNode.language)
+        .limit(LANGUAGES_SHOWN)
+        .correlate(Repository)
+        .subquery("per_language")
+    )
+    languages = (
+        select(
+            func.array_agg(
+                aggregate_order_by(per_language.c.language, per_language.c.loc.desc())
+            ).label("names")
+        )
+        .select_from(per_language)
+        .lateral("languages")
+    )
+    chunk_count = (
+        select(func.count())
+        .select_from(CodeChunk)
+        .where(CodeChunk.repo_id == Repository.id)
+        .correlate(Repository)
+        .scalar_subquery()
+    )
+    rows = await session.execute(
+        select(
+            Repository,
+            IngestionJob,
+            chunk_count,
+            languages.c.names,
+            func.left(RepoSummary.summary, DESCRIPTION_CHARS * 4),
+        )
         .join(UserRepo, UserRepo.repo_id == Repository.id)
+        .outerjoin(IngestionJob, IngestionJob.repo_id == Repository.id)
+        .outerjoin(RepoSummary, RepoSummary.repo_id == Repository.id)
+        .outerjoin(languages, true())
         .where(mine)
         .order_by(UserRepo.created_at.desc(), Repository.id.desc())
         .limit(limit)
         .offset(offset)
     )
-    return list(rows), total or 0
+    items = [
+        RepoListItem(
+            **RepoOut.model_validate(repo).model_dump(),
+            job=JobOut.model_validate(job) if job is not None else None,
+            chunk_count=chunks or 0,
+            languages=names or [],
+            description=short_description(summary),
+        )
+        for repo, job, chunks, names, summary in rows
+    ]
+    return items, total or 0
 
 
 async def get_repo(session: AsyncSession, user: User, repo_id: int) -> Repository:

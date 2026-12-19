@@ -8,7 +8,7 @@ from app.core.config import get_settings
 from app.core.rate_limit import consume_import_quota, rate_limit
 from app.models import RepoStatus
 from app.schemas.common import Page
-from app.schemas.repo import ImportResponse, RepoCreate, RepoOut
+from app.schemas.repo import ImportResponse, RepoCreate, RepoListItem, RepoOut
 from app.services import repos as repos_service
 
 router = APIRouter(prefix="/repos", tags=["repos"])
@@ -47,17 +47,17 @@ async def import_repo(
     )
 
 
-@router.get("", response_model=Page[RepoOut], responses=error_responses(401, 422))
+@router.get("", response_model=Page[RepoListItem], responses=error_responses(401, 422))
 async def list_repos(
     user: CurrentUser,
     session: DbSession,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     offset: Annotated[int, Query(ge=0)] = 0,
-) -> Page[RepoOut]:
-    """The signed-in user's repos, newest first."""
+) -> Page[RepoListItem]:
+    """The signed-in user's repos, newest first, with their job, chunk count and languages."""
     repos, total = await repos_service.list_repos(session, user, limit, offset)
     return Page(
-        items=[RepoOut.model_validate(repo) for repo in repos],
+        items=repos,
         total=total,
         limit=limit,
         offset=offset,

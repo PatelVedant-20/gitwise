@@ -144,6 +144,7 @@ async def test_get_job(client: AsyncClient, db_session: AsyncSession) -> None:
         "progress": 40,
         "error_code": None,
         "error": None,
+        "too_large": False,
     }
 
 
