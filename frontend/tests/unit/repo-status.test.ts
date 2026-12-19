@@ -82,7 +82,11 @@ describe("repoState", () => {
         job: { stage: "failed", error: "Download failed." },
       }),
     );
-    expect(failed).toEqual({ kind: "failed", message: "Download failed." });
+    expect(failed).toEqual({
+      kind: "failed",
+      message: "Download failed.",
+      browsable: false,
+    });
     // An error code on a job that has not failed does not make it a failure.
     const notFailed = repoState(
       makeRepo({

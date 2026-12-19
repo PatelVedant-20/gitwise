@@ -11,7 +11,6 @@ import type {
   ImportResponse,
   Job,
   Page,
-  Repo,
   RepoListItem,
   Summary,
   Tree,
@@ -37,7 +36,7 @@ export const api = {
     apiJson<ImportResponse>("/api/v1/repos", { method: "POST", json: { url } }),
   removeRepo: (repoId: number) =>
     apiJson<void>(repoPath(repoId), { method: "DELETE" }),
-  getRepo: (repoId: number) => apiJson<Repo>(repoPath(repoId)),
+  getRepo: (repoId: number) => apiJson<RepoListItem>(repoPath(repoId)),
   getJob: (jobId: number) => apiJson<Job>(`/api/v1/jobs/${jobId}`),
 
   getSummary: (repoId: number) =>
