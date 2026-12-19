@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
-import { AnalyzeForm } from "@/components/landing/analyze-form";
 import { ExamplePanel } from "@/components/landing/example-panel";
 import { HowItWorks } from "@/components/landing/how-it-works";
 import { Container } from "@/components/layout/container";
+import { LinkButton } from "@/components/ui/button";
 
 export const metadata: Metadata = {
   title: {
@@ -26,7 +26,14 @@ export default function Home() {
             flags risks and answers questions. Every answer points to the lines
             it relies on.
           </p>
-          <AnalyzeForm />
+          <div className="mt-10">
+            <LinkButton href="/signin" size="form">
+              Sign in to get started
+            </LinkButton>
+            <p className="mt-3 text-sm text-muted">
+              Free to use. Public repositories only.
+            </p>
+          </div>
         </div>
         <ExamplePanel />
       </div>

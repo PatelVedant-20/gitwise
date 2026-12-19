@@ -1,75 +1,35 @@
 import { render, screen } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { AnalyzeForm } from "@/components/landing/analyze-form";
+import { describe, expect, it } from "vitest";
+import Home from "@/app/page";
 import { ExamplePanel } from "@/components/landing/example-panel";
 import { HowItWorks } from "@/components/landing/how-it-works";
 import { axeViolations } from "../helpers/axe";
 
-const push = vi.fn();
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
-
-beforeEach(() => push.mockReset());
-
-describe("AnalyzeForm", () => {
-  it("labels the field for assistive technology and keeps the placeholder as an example", () => {
-    render(<AnalyzeForm />);
-    const field = screen.getByRole("textbox", {
-      name: "GitHub repository URL",
-    });
-    expect(field).toHaveAttribute(
-      "placeholder",
-      "https://github.com/owner/repo",
-    );
+describe("Landing page", () => {
+  it("has one h1 and a single primary call to action that goes to sign-in", () => {
+    render(<Home />);
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    const cta = screen.getByRole("link", { name: "Sign in to get started" });
+    expect(cta).toHaveAttribute("href", "/signin");
+    expect(cta.className).toContain("bg-ink");
     expect(
-      screen.getByText("Free to use. Private repositories are not supported."),
+      screen.getByText("Free to use. Public repositories only."),
     ).toBeInTheDocument();
   });
 
-  it("sends a valid address to sign-in, which then returns to the dashboard to add it", async () => {
-    render(<AnalyzeForm />);
-    await userEvent.type(
-      screen.getByRole("textbox"),
-      "https://github.com/pallets/flask.git{Enter}",
-    );
-    expect(push).toHaveBeenCalledWith(
-      "/signin?callbackUrl=%2Frepos%3Fadd%3Dhttps%253A%252F%252Fgithub.com%252Fpallets%252Fflask",
-    );
+  it("has no repository field, so the address is only asked for on the dashboard", () => {
+    render(<Home />);
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Analyze" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/Private repositories are not supported/),
+    ).not.toBeInTheDocument();
   });
 
-  it("shows a linked, announced error and puts focus back in the field", async () => {
-    render(<AnalyzeForm />);
-    await userEvent.type(screen.getByRole("textbox"), "https://gitlab.com/a/b");
-    await userEvent.click(screen.getByRole("button", { name: "Analyze" }));
-    const field = screen.getByRole("textbox");
-    expect(push).not.toHaveBeenCalled();
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "Only github.com repositories are supported.",
-    );
-    expect(field).toHaveAttribute("aria-invalid", "true");
-    expect(field).toHaveAccessibleDescription(
-      "Only github.com repositories are supported.",
-    );
-    expect(field).toHaveFocus();
-  });
-
-  it("clears the error once the address is valid", async () => {
-    render(<AnalyzeForm />);
-    await userEvent.click(screen.getByRole("button", { name: "Analyze" }));
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "Enter a GitHub repository URL.",
-    );
-    await userEvent.type(
-      screen.getByRole("textbox"),
-      "https://github.com/a/b{Enter}",
-    );
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-  });
-
-  it("has no axe violations, with or without an error", async () => {
-    const { container } = render(<AnalyzeForm />);
-    expect(await axeViolations(container)).toEqual([]);
-    await userEvent.click(screen.getByRole("button", { name: "Analyze" }));
+  it("has no axe violations", async () => {
+    const { container } = render(<Home />);
     expect(await axeViolations(container)).toEqual([]);
   });
 });

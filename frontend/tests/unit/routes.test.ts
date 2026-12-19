@@ -41,3 +41,10 @@ describe("redirectFor", () => {
     expect(redirectFor("/repos/3", "", true)).toBeNull();
   });
 });
+
+describe("redirectFor after a plain sign-in", () => {
+  it("goes to /repos when there is no callback", () => {
+    expect(redirectFor("/signin", "", true)).toBe("/repos");
+    expect(redirectFor("/signin", "?error=AccessDenied", true)).toBe("/repos");
+  });
+});
