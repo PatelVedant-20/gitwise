@@ -80,7 +80,25 @@ test.describe("chat", () => {
     await expect(
       page.getByText("Answer complete. 1 citation verified."),
     ).toBeAttached();
-    await expect(page).toHaveURL(/\/chat\?s=8$/);
+    await expect(page).toHaveURL(/\/chat\?s=11$/);
+
+    // The saved conversation is reloaded after the answer. Wait for that request, then check the
+    // turn is shown once: the streamed copy must not stay beside the saved one.
+    await expect
+      .poll(() =>
+        calls.some(
+          (c) =>
+            c.method === "GET" &&
+            c.path === "/api/v1/repos/3/chat/sessions/11/messages",
+        ),
+      )
+      .toBe(true);
+    await expect(page.getByRole("article")).toHaveCount(1);
+    await expect(
+      page.getByRole("button", {
+        name: "app/service.py:L8-L13, lines 8 to 13",
+      }),
+    ).toHaveCount(1);
 
     const post = calls.find(
       (c) => c.method === "POST" && c.path === "/api/v1/repos/3/chat",

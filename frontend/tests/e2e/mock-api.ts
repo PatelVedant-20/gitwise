@@ -40,9 +40,22 @@ function sse(events: [string, unknown][]): string {
     .join("");
 }
 
+/** A question and answer the chat endpoint was given, so the history endpoint can return it. */
+type SavedTurn = {
+  session: number;
+  question: string;
+  questionId: number;
+  answerId: number;
+  answer: string;
+};
+
+/** The conversation a new question starts. Existing ones keep their ids. */
+const NEW_SESSION = 11;
+
 function defaults(
   call: Call,
   overrides: Overrides,
+  saved: SavedTurn[],
 ): { status?: number; json?: unknown; body?: string; type?: string } {
   const { method, path, query } = call;
   if (method === "GET" && path === "/api/v1/me")
@@ -105,11 +118,61 @@ function defaults(
       },
     };
   }
-  if (path.endsWith("/chat/sessions")) return { json: data.sessions };
-  if (/\/chat\/sessions\/\d+\/messages$/.test(path))
-    return { json: data.history };
+  if (path.endsWith("/chat/sessions")) {
+    // A conversation started in this test is listed, like the real backend would.
+    const started = saved
+      .filter((t) => !data.sessions.items.some((i) => i.id === t.session))
+      .map((t) => ({
+        ...data.sessions.items[0],
+        id: t.session,
+        title: t.question,
+      }));
+    const items = [...started, ...data.sessions.items];
+    return { json: { ...data.sessions, items, total: items.length } };
+  }
+  const messages = /\/chat\/sessions\/(\d+)\/messages$/.exec(path);
+  if (messages) {
+    const sessionId = Number(messages[1]);
+    // What was saved: the fixed history of an old conversation, then each turn asked here.
+    const base =
+      sessionId === data.history.session.id ? data.history.messages : [];
+    const asked = saved
+      .filter((t) => t.session === sessionId)
+      .flatMap((t) => [
+        {
+          id: t.questionId,
+          role: "user" as const,
+          content: t.question,
+          citations: [],
+          created_at: new Date().toISOString(),
+        },
+        {
+          id: t.answerId,
+          role: "assistant" as const,
+          content: t.answer,
+          citations: [],
+          created_at: new Date().toISOString(),
+        },
+      ]);
+    return {
+      json: {
+        ...data.history,
+        session: { ...data.history.session, id: sessionId },
+        messages: [...base, ...asked],
+      },
+    };
+  }
   if (method === "POST" && path.endsWith("/chat")) {
     const text = overrides.answer ?? FINAL;
+    const asked = call.body as { message?: string; session_id?: number } | null;
+    const turn: SavedTurn = {
+      session: asked?.session_id ?? NEW_SESSION,
+      question: asked?.message ?? "",
+      questionId: 100 + saved.length * 2,
+      answerId: 101 + saved.length * 2,
+      answer: text,
+    };
+    saved.push(turn);
     return {
       type: "text/event-stream",
       body: sse([
@@ -128,8 +191,8 @@ function defaults(
         [
           "done",
           {
-            session_id: 8,
-            message_id: 20,
+            session_id: turn.session,
+            message_id: turn.answerId,
             content: text,
             model: "m",
             tokens_in: 1,
@@ -165,6 +228,7 @@ export async function mockApi(
   overrides: Overrides = {},
 ): Promise<Call[]> {
   const calls: Call[] = [];
+  const saved: SavedTurn[] = [];
   await page.route("http://api.test/**", async (route: Route) => {
     const request = route.request();
     if (request.method() === "OPTIONS")
@@ -195,7 +259,7 @@ export async function mockApi(
         body: JSON.stringify(custom.json ?? {}),
       });
     }
-    const out = defaults(call, overrides);
+    const out = defaults(call, overrides, saved);
     return route.fulfill({
       status: out.status ?? 200,
       headers: { ...CORS, "Content-Type": out.type ?? "application/json" },
