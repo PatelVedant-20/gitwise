@@ -12,6 +12,7 @@ import { useRepo } from "@/lib/repos/use-repo";
 import { RepoProvider } from "./repo-context";
 import { RepoHeader } from "./repo-header";
 import { RepoTabs } from "./repo-tabs";
+import { RepoTitle } from "./repo-title";
 
 /** A route id such as "12". Anything else cannot be a repository. */
 export function parseRepoId(value: string): number | null {
@@ -87,6 +88,7 @@ export function RepoShell({ id, children }: Props) {
 
   return (
     <RepoProvider value={{ repo: data, mode }}>
+      <RepoTitle repo={data} />
       <Container>
         <RepoHeader repo={data} mode={mode} />
         <RepoTabs repoId={repoId} />

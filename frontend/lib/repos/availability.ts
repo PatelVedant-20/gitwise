@@ -17,9 +17,13 @@ export type Availability =
   | {
       available: false;
       tone: "info" | "warn" | "bad";
-      title: string;
+      title?: string;
       message: string;
     };
+
+const NEXT_STEP = "Try a smaller repository.";
+const withNextStep = (message: string): string =>
+  /smaller repository/i.test(message) ? message : `${message} ${NEXT_STEP}`;
 
 const percent = (n: number) => `${n}%`;
 
@@ -43,8 +47,8 @@ export function availability(
       return {
         available: false,
         tone: "bad",
-        title: "This repository is too large",
-        message: state.message,
+        // The header already says "Too large". Here: the explanation and what to do next.
+        message: withNextStep(state.message),
       };
     case "failed":
       if (state.browsable && !needsEmbeddings) return { available: true };
@@ -82,4 +86,15 @@ export function availability(
             : `${stageLabel(state.stage)} (${percent(state.progress)}). This opens when parsing finishes.`,
       };
   }
+}
+
+/** The section a repository path belongs to, for example "/repos/3/chat" is "chat". */
+export function sectionFromPath(pathname: string, repoId: number): Section {
+  const base = `/repos/${repoId}`;
+  const match = SECTIONS.find(
+    (s) =>
+      s.href !== "" &&
+      (pathname === base + s.href || pathname.startsWith(base + s.href + "/")),
+  );
+  return match?.id ?? "overview";
 }
