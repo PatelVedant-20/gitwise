@@ -1,6 +1,10 @@
 import type { Metadata } from "next";
 import { IBM_Plex_Mono, IBM_Plex_Sans, Newsreader } from "next/font/google";
+import { Suspense } from "react";
 import { Providers } from "@/components/providers";
+import { FocusOnNavigate } from "@/components/layout/focus-on-navigate";
+import { HeaderFallback } from "@/components/layout/header";
+import { SiteHeader } from "@/components/layout/site-header";
 import { SkipLink } from "@/components/ui/skip-link";
 import "./globals.css";
 
@@ -23,7 +27,7 @@ const plexMono = IBM_Plex_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "GitWise",
+  title: { default: "GitWise", template: "%s · GitWise" },
   description:
     "Ask questions about any public GitHub repository and get answers that cite exact lines.",
 };
@@ -36,7 +40,15 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     >
       <body>
         <SkipLink />
-        <Providers>{children}</Providers>
+        <Providers>
+          <Suspense fallback={<HeaderFallback />}>
+            <SiteHeader />
+          </Suspense>
+          <main id="main" tabIndex={-1}>
+            {children}
+          </main>
+          <FocusOnNavigate />
+        </Providers>
       </body>
     </html>
   );
