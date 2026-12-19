@@ -11,6 +11,7 @@ from sqlalchemy import (
     String,
     Text,
     false,
+    text,
 )
 from sqlalchemy.dialects.postgresql import TSVECTOR
 from sqlalchemy.orm import Mapped, mapped_column
@@ -40,6 +41,12 @@ class CodeChunk(Base):
             postgresql_with={"m": 16, "ef_construction": 64},
         ),
         Index("ix_code_chunks_tsv", "tsv", postgresql_using="gin"),
+        Index(
+            "ix_code_chunks_reuse",
+            "embedding_model",
+            "content_hash",
+            postgresql_where=text("embedding IS NOT NULL"),
+        ),
         Index("ix_code_chunks_repo_id", "repo_id"),
         Index("ix_code_chunks_file_id", "file_id"),
     )
@@ -61,4 +68,9 @@ class CodeChunk(Base):
     # True for chunks that are stored and searchable by words but never embedded: tests,
     # generated files and anything past the per-repository cap (see services/embed_policy.py).
     keyword_only: Mapped[bool] = mapped_column(Boolean, server_default=false())
+    # Which model made `embedding`, and a SHA-256 of the exact text that was embedded. Together
+    # they let an identical chunk reuse a vector instead of asking the provider again. NULL on
+    # rows made before this existed, which are simply never reused.
+    embedding_model: Mapped[str | None] = mapped_column(String(128))
+    content_hash: Mapped[str | None] = mapped_column(String(64))
     tsv: Mapped[str] = mapped_column(TSVECTOR, Computed(TSV_EXPRESSION, persisted=True))
