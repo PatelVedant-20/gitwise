@@ -1,5 +1,5 @@
-import { analysis } from "./data";
-import { expect, test } from "./fixtures";
+import { analysis, repo } from "./data";
+import { expect, expectNoViolations, scrollsSideways, test } from "./fixtures";
 
 test.describe("dashboard", () => {
   test("adds a repository from its address and opens it", async ({
@@ -293,5 +293,105 @@ test.describe("graph and analysis", () => {
     expect(
       calls.filter((c) => c.method === "POST" && c.path.endsWith("/analysis")),
     ).toHaveLength(1);
+  });
+});
+
+test.describe("embedding progress", () => {
+  const PAUSE =
+    "Paused: the free daily AI limit for search is used up. You can browse the code now; it resumes automatically in about 1 hour 12 minutes (around 14:12 UTC).";
+  const job = (over: object) => ({
+    id: 30,
+    repo_id: 3,
+    stage: "embedding" as const,
+    progress: 88,
+    error_code: null,
+    error: null,
+    too_large: false,
+    chunks_total: 1803,
+    chunks_keyword_only: 903,
+    chunks_capped: 84,
+    chunks_embedded: 412,
+    chunks_to_embed: 900,
+    ...over,
+  });
+  const stream = (embedded: number, paused: boolean) =>
+    `event: progress\ndata: ${JSON.stringify({
+      stage: "embedding",
+      progress: 88,
+      error_code: paused ? "waiting_for_quota" : null,
+      error: paused ? PAUSE : null,
+      chunks_embedded: embedded,
+      chunks_to_embed: 900,
+    })}\n\n`;
+  const handle =
+    (paused: boolean, streamed: number) =>
+    (call: { method: string; path: string }) => {
+      if (call.method === "GET" && call.path === "/api/v1/repos/3")
+        return {
+          json: repo({
+            status: "ready",
+            job: job(
+              paused ? { error_code: "waiting_for_quota", error: PAUSE } : {},
+            ),
+          }),
+        };
+      if (call.path === "/api/v1/jobs/30/events")
+        return {
+          type: "text/event-stream",
+          body: stream(streamed, paused),
+        };
+      return undefined;
+    };
+
+  test("a daily-limit pause says so, when it resumes, and is not an error", async ({
+    page,
+    signedIn,
+  }) => {
+    await signedIn({ handle: handle(true, 412) });
+    await page.goto("/repos/3");
+
+    await expect(page.getByRole("progressbar")).toHaveAttribute(
+      "aria-valuetext",
+      "Embedding paused for quota, 412 of 900 chunks, 88%",
+    );
+    await expect(
+      page.getByText(/free daily AI limit for search is used up/),
+    ).toBeVisible();
+    await expect(page.getByText(/around 14:12 UTC/)).toBeVisible();
+    await expect(page.getByText("412 of 900 chunks embedded")).toBeVisible();
+    await expect(
+      page.getByText(/Search by meaning covers 900 of 1,803 chunks/),
+    ).toBeVisible();
+    await expect(page.locator("main").getByRole("alert")).toHaveCount(0); // A pause is not an error
+
+    expect(await scrollsSideways(page)).toBe(false);
+    await expectNoViolations(page, "embedding paused");
+  });
+
+  test("the count moves with the stream and the page below it does not", async ({
+    page,
+    signedIn,
+  }) => {
+    await signedIn({ handle: handle(false, 450) });
+    await page.goto("/repos/3");
+
+    const count = page.getByText("450 of 900 chunks embedded");
+    await expect(count).toBeVisible();
+    await expect(page.getByRole("progressbar")).toHaveAttribute(
+      "aria-valuetext",
+      "Embedding, 450 of 900 chunks, 88%",
+    );
+    // The tabs must not move, even for a much longer number.
+    const tabs = page.getByRole("navigation", { name: "Repository sections" });
+    const before = await tabs.boundingBox();
+    await count.evaluate((node) => {
+      node.textContent = "123,456 of 654,321 chunks embedded";
+    });
+    const after = await tabs.boundingBox();
+    expect(before).not.toBeNull();
+    expect(after?.y).toBe(before?.y);
+
+    expect(await scrollsSideways(page)).toBe(false);
+    await expectNoViolations(page, "embedding in progress");
   });
 });

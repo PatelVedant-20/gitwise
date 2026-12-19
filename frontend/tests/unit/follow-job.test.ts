@@ -66,6 +66,8 @@ describe("parseProgressEvent", () => {
       progress: 40,
       error_code: null,
       error: null,
+      chunks_embedded: null,
+      chunks_to_embed: null,
     });
   });
 

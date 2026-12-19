@@ -6,6 +6,8 @@ from dataclasses import asdict, dataclass
 
 from redis.asyncio import Redis
 
+from app.models import IngestionJob
+
 logger = logging.getLogger("app.progress")
 
 
@@ -15,6 +17,10 @@ class JobEvent:
     progress: int
     error_code: str | None = None
     error: str | None = None
+    # Embedding progress as counts, because the percentage only moves a few points while
+    # embedding. Absent (None) until embedding starts.
+    chunks_embedded: int | None = None
+    chunks_to_embed: int | None = None
 
     @property
     def is_final(self) -> bool:
@@ -26,6 +32,27 @@ class JobEvent:
     @staticmethod
     def from_json(raw: str | bytes) -> "JobEvent":
         return JobEvent(**json.loads(raw))
+
+    def differs_from(self, other: "JobEvent") -> bool:
+        """True when something a person would notice is different, ignoring the stage name."""
+        return (
+            self.error_code != other.error_code
+            or self.error != other.error
+            or self.chunks_embedded != other.chunks_embedded
+            or self.chunks_to_embed != other.chunks_to_embed
+        )
+
+
+def job_event(job: IngestionJob) -> JobEvent:
+    """The job's current state as an event: what the database holds, which is the truth."""
+    return JobEvent(
+        stage=job.stage.value,
+        progress=job.progress,
+        error_code=job.error_code,
+        error=job.error,
+        chunks_embedded=job.chunks_embedded,
+        chunks_to_embed=job.chunks_to_embed,
+    )
 
 
 def channel(job_id: int) -> str:

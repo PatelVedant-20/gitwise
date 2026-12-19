@@ -27,6 +27,7 @@ describe("repoState", () => {
       stage: "embedding",
       progress: 62,
       browsable: true,
+      chunks: null,
     });
     expect(stateMessage(repoState(repo))).toBe(
       "Browsing works while embedding finishes.",
