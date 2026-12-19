@@ -97,6 +97,58 @@ async def test_events_that_are_not_newer_are_dropped(
     assert [e.progress for e in received] == [60, 100]
 
 
+async def test_counts_and_notices_at_the_same_progress_are_sent_once_each(
+    db_session: AsyncSession,
+    maker,
+    redis_client: aioredis.Redis,  # type: ignore[no-untyped-def]
+) -> None:
+    job, _, _ = await make_job(db_session, JobStage.EMBEDDING, 86)
+    stream = stream_job_events(redis_client, maker, job.id, heartbeat_seconds=5)
+    await anext(stream)
+    waiting = "Paused: the free daily AI limit is used up."
+    events = [
+        JobEvent("embedding", 86, None, None, 0, 900),  # The start: a count appears
+        JobEvent("embedding", 86, None, None, 0, 900),  # Exactly the same: dropped
+        JobEvent("embedding", 86, None, None, 50, 900),  # Same percentage, more chunks
+        JobEvent("embedding", 86, "waiting_for_quota", waiting, 50, 900),  # A pause notice
+        JobEvent("embedding", 85, None, None, 10, 900),  # Older: never moves the bar back
+        JobEvent("embedding", 86, None, None, 100, 900),  # Resumed and cleared
+        JobEvent("done", 100, None, None, 900, 900),
+    ]
+    for event in events:
+        await publish_event(redis_client, job.id, event)
+    received = [parse(chunk) async for chunk in stream]
+    assert [(e.chunks_embedded, e.error_code) for e in received] == [
+        (0, None),
+        (50, None),
+        (50, "waiting_for_quota"),
+        (100, None),
+        (900, None),
+    ]
+    assert received[2].error == waiting and received[0].chunks_to_embed == 900
+
+
+async def test_the_first_event_carries_the_stored_counts(
+    db_session: AsyncSession,
+    maker,
+    redis_client: aioredis.Redis,  # type: ignore[no-untyped-def]
+) -> None:
+    job, _, _ = await make_job(db_session, JobStage.EMBEDDING, 88)
+    job.chunks_embedded, job.chunks_to_embed = 412, 900
+    await db_session.flush()
+    stream = stream_job_events(redis_client, maker, job.id, heartbeat_seconds=5)
+    first = parse(await anext(stream))
+    assert (first.chunks_embedded, first.chunks_to_embed) == (412, 900)
+    await stream.aclose()
+
+
+def test_an_old_event_without_counts_still_reads() -> None:
+    event = JobEvent.from_json(
+        '{"stage": "parsing", "progress": 30, "error_code": null, "error": null}'
+    )
+    assert (event.chunks_embedded, event.chunks_to_embed) == (None, None)
+
+
 async def test_a_failed_event_carries_the_safe_error_and_ends_the_stream(
     db_session: AsyncSession,
     maker,

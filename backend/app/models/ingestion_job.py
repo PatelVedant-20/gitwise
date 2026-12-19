@@ -55,6 +55,9 @@ class IngestionJob(Base):
     chunks_total: Mapped[int | None] = mapped_column(Integer)
     chunks_keyword_only: Mapped[int | None] = mapped_column(Integer)
     chunks_capped: Mapped[int | None] = mapped_column(Integer)
+    # Embedding progress: chunks that have a vector out of the chunks that will get one.
+    chunks_embedded: Mapped[int | None] = mapped_column(Integer)
+    chunks_to_embed: Mapped[int | None] = mapped_column(Integer)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

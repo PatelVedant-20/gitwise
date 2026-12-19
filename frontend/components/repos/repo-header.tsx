@@ -5,7 +5,13 @@ import { Notice } from "@/components/ui/notice";
 import { StatusDot } from "@/components/ui/status-dot";
 import type { RepoListItem } from "@/lib/api/types";
 import { timeAgo } from "@/lib/format";
-import { repoState, stageLabel, type RepoState } from "@/lib/repos/status";
+import {
+  chunkText,
+  repoState,
+  searchCoverage,
+  stageLabel,
+  type RepoState,
+} from "@/lib/repos/status";
 import type { LiveMode } from "@/lib/repos/use-repo";
 
 function StatusText({ state }: { state: RepoState }) {
@@ -34,6 +40,7 @@ function Progress({ state, name }: { state: RepoState; name: string }) {
     state.kind === "working"
       ? stageLabel(state.stage)
       : "Embedding paused for quota";
+  const counts = state.chunks ? chunkText(state.chunks) : null;
   return (
     <div className="mt-6 max-w-xl">
       <div className="flex items-center gap-3">
@@ -43,7 +50,7 @@ function Progress({ state, name }: { state: RepoState; name: string }) {
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={state.progress}
-          aria-valuetext={`${label}, ${state.progress}%`}
+          aria-valuetext={`${label}, ${counts ? `${counts}, ` : ""}${state.progress}%`}
           className="h-1.5 flex-1 overflow-hidden rounded-full bg-rule"
         >
           <div
@@ -58,12 +65,18 @@ function Progress({ state, name }: { state: RepoState; name: string }) {
           {state.progress}%
         </span>
       </div>
-      {/* Announced when the stage changes, not on every percent. */}
+      {/* Announced when the stage changes or the quota pauses, never on a count or percent. */}
       <p role="status" className="mt-2 text-sm text-muted">
         {label}
+        {state.kind === "waiting_for_quota" ? ". It resumes automatically" : ""}
         {state.browsable
           ? ". You can browse the files while this finishes."
           : "."}
+      </p>
+      {/* The count changes often, so it is not a live region. Its row is always there, so the
+          page does not move when the numbers appear or grow. */}
+      <p className="mt-1 min-h-5 text-sm tabular-nums text-muted">
+        {counts ? `${counts} embedded` : null}
       </p>
     </div>
   );
@@ -75,6 +88,7 @@ type Props = { repo: RepoListItem; mode: LiveMode };
 export function RepoHeader({ repo, mode }: Props) {
   const state = repoState(repo);
   const name = `${repo.owner}/${repo.name}`;
+  const coverage = searchCoverage(repo.job);
   const when = repo.indexed_at
     ? `Indexed ${timeAgo(repo.indexed_at)}`
     : `Started ${timeAgo(repo.created_at)}`;
@@ -114,9 +128,13 @@ export function RepoHeader({ repo, mode }: Props) {
 
       {state.kind === "waiting_for_quota" ? (
         <Notice tone="warn" className="mt-6">
-          Waiting for free-tier API quota. Embedding resumes automatically, so
-          you can leave this page.
+          {state.message ??
+            "Waiting for free-tier API quota. Embedding resumes automatically, so you can leave this page."}{" "}
+          You can leave this page.
         </Notice>
+      ) : null}
+      {coverage ? (
+        <p className="mt-4 max-w-xl text-sm text-muted">{coverage}</p>
       ) : null}
       {state.kind === "too_large" ? (
         <Notice

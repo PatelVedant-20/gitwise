@@ -16,7 +16,7 @@ from redis.asyncio.client import PubSub
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import IngestionJob
-from app.services.progress import JobEvent, channel
+from app.services.progress import JobEvent, channel, job_event
 
 logger = logging.getLogger("app.job_events")
 
@@ -41,16 +41,17 @@ async def current_event(maker: SessionMaker, job_id: int) -> JobEvent | None:
         job = await session.get(IngestionJob, job_id)
         if job is None:
             return None
-        return JobEvent(
-            stage=job.stage.value,
-            progress=job.progress,
-            error_code=job.error_code,
-            error=job.error,
-        )
+        return job_event(job)
 
 
 def _is_news(event: JobEvent, last: JobEvent) -> bool:
-    return event.is_final or event.progress > last.progress
+    """Worth sending: the end, a step forward, or (at the same step) a changed notice or count.
+
+    A lower progress is never news, so an old event that arrives late cannot move the bar back.
+    """
+    if event.is_final or event.progress > last.progress:
+        return True
+    return event.progress == last.progress and event.differs_from(last)
 
 
 async def stream_job_events(

@@ -39,7 +39,7 @@ from app.services.ingest_errors import (
 from app.services.languages import grammar_for_path, language_for_path
 from app.services.llm import LLMClient
 from app.services.parser import Chunk, chunk_file, parse_text
-from app.services.progress import JobEvent
+from app.services.progress import JobEvent, job_event
 from app.services.prompts import RepoRef
 from app.services.retention import prune_older_snapshots
 from app.services.risk import ScanCollector, run_risk_report
@@ -123,14 +123,23 @@ class _Progress:
         self._job = job
         self._publish = publish
 
-    async def set(self, stage: JobStage, progress: int) -> None:
+    async def set(
+        self, stage: JobStage, progress: int, chunks: tuple[int, int] | None = None
+    ) -> None:
+        """Move forward. `chunks` is (embedded, to embed) and counts as a change on its own."""
         progress = max(self._job.progress, min(progress, 100))
-        if stage == self._job.stage and progress == self._job.progress:
+        counts_changed = chunks is not None and chunks != (
+            self._job.chunks_embedded,
+            self._job.chunks_to_embed,
+        )
+        if stage == self._job.stage and progress == self._job.progress and not counts_changed:
             return
         self._job.stage = stage
         self._job.progress = progress
+        if chunks is not None:
+            self._job.chunks_embedded, self._job.chunks_to_embed = chunks
         await self._session.commit()  # Committed, so GET /jobs shows the same thing.
-        await self._publish(JobEvent(stage=stage.value, progress=progress))
+        await self._publish(job_event(self._job))
 
     async def notice(self, code: str | None, message: str | None) -> None:
         """Show (or clear) a message that is not a failure, such as "waiting for quota"."""
@@ -139,14 +148,7 @@ class _Progress:
         self._job.error_code = code
         self._job.error = message
         await self._session.commit()
-        await self._publish(
-            JobEvent(
-                stage=self._job.stage.value,
-                progress=self._job.progress,
-                error_code=code,
-                error=message,
-            )
-        )
+        await self._publish(job_event(self._job))
 
 
 async def process_job(
@@ -322,7 +324,9 @@ async def _embed(
     async def on_batch(embedded: int, total: int) -> None:
         fraction = embedded / total if total else 1.0
         await progress.set(
-            JobStage.EMBEDDING, EMBED_START + int((EMBED_END - EMBED_START) * fraction)
+            JobStage.EMBEDDING,
+            EMBED_START + int((EMBED_END - EMBED_START) * fraction),
+            chunks=(embedded, total),
         )
 
     try:

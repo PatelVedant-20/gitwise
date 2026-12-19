@@ -32,6 +32,8 @@ export function applyProgress(
       progress: event.progress,
       error_code: event.error_code,
       error: event.error,
+      chunks_embedded: event.chunks_embedded ?? repo.job.chunks_embedded,
+      chunks_to_embed: event.chunks_to_embed ?? repo.job.chunks_to_embed,
       too_large: event.error_code === TOO_LARGE,
     },
   };
@@ -63,7 +65,7 @@ export function useRepo(repoId: number | null) {
       memo.current = backoffStep(
         memo.current,
         q.state.dataUpdateCount,
-        `${repo.status}:${repo.job?.stage}:${repo.job?.progress}:${repo.job?.error_code}`,
+        `${repo.status}:${repo.job?.stage}:${repo.job?.progress}:${repo.job?.error_code}:${repo.job?.chunks_embedded}`,
         repoState(repo).kind === "waiting_for_quota",
       );
       return memo.current.delay;

@@ -7,7 +7,15 @@ export type ProgressEvent = {
   progress: number;
   error_code: string | null;
   error: string | null;
+  /** Chunks embedded so far and chunks that will be, once embedding has started. */
+  chunks_embedded: number | null;
+  chunks_to_embed: number | null;
 };
+
+const count = (value: unknown): number | null =>
+  typeof value === "number" && Number.isInteger(value) && value >= 0
+    ? value
+    : null;
 
 const STAGES: readonly string[] = [
   "queued",
@@ -28,10 +36,14 @@ export function parseProgressEvent(data: string): ProgressEvent | null {
     return null;
   }
   if (typeof value !== "object" || value === null) return null;
-  const { stage, progress, error_code, error } = value as Record<
-    string,
-    unknown
-  >;
+  const {
+    stage,
+    progress,
+    error_code,
+    error,
+    chunks_embedded,
+    chunks_to_embed,
+  } = value as Record<string, unknown>;
   if (typeof stage !== "string" || !STAGES.includes(stage)) return null;
   if (typeof progress !== "number" || !Number.isFinite(progress)) return null;
   return {
@@ -39,6 +51,8 @@ export function parseProgressEvent(data: string): ProgressEvent | null {
     progress,
     error_code: typeof error_code === "string" ? error_code : null,
     error: typeof error === "string" ? error : null,
+    chunks_embedded: count(chunks_embedded),
+    chunks_to_embed: count(chunks_to_embed),
   };
 }
 

@@ -55,6 +55,8 @@ describe("applyProgress", () => {
       progress: 30,
       error_code: "repo_too_large",
       error: "Too big",
+      chunks_embedded: null,
+      chunks_to_embed: null,
     });
     expect(next.job).toMatchObject({
       stage: "failed",
@@ -72,6 +74,8 @@ describe("applyProgress", () => {
         progress: 1,
         error_code: null,
         error: null,
+        chunks_embedded: null,
+        chunks_to_embed: null,
       }),
     ).toBe(repo);
   });
@@ -107,6 +111,8 @@ describe("useRepo", () => {
         progress: 45,
         error_code: null,
         error: null,
+        chunks_embedded: null,
+        chunks_to_embed: null,
       }),
     );
     await waitFor(() => expect(result.current.data?.job?.progress).toBe(45));
@@ -132,6 +138,8 @@ describe("useRepo", () => {
         progress: 5,
         error_code: null,
         error: null,
+        chunks_embedded: null,
+        chunks_to_embed: null,
       }),
     );
     await waitFor(() => expect(getRepo).toHaveBeenCalledTimes(2));
@@ -151,6 +159,8 @@ describe("useRepo", () => {
         progress: 100,
         error_code: null,
         error: null,
+        chunks_embedded: null,
+        chunks_to_embed: null,
       }),
     );
     await waitFor(() => expect(result.current.data?.job?.stage).toBe("done"));
