@@ -11,7 +11,8 @@
     "test": "vitest run",
     "contrast": "node scripts/contrast.mjs",
     "api:types": "node scripts/api-types.mjs",
-    "check:auth": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/check-backend-auth.mjs"
+    "check:auth": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/check-backend-auth.mjs",
+    "icons": "node scripts/make-icons.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
@@ -42,6 +43,7 @@
     "jsdom": "^27.4.0",
     "openapi-typescript": "^7.13.0",
     "prettier": "^3.10.3",
+    "sharp": "^0.35.6",
     "tailwindcss": "4.3.3",
     "typescript": "^5",
     "vitest": "^5.1.2",
