@@ -50,6 +50,11 @@ class IngestionJob(Base):
     # Both are safe to show to users. The full exception goes to the logs, with the job id.
     error_code: Mapped[str | None] = mapped_column(String(64))
     error: Mapped[str | None] = mapped_column(Text)
+    # What the embedding policy decided, so the page can say how many chunks are searched by
+    # words only. NULL for jobs that ran before it existed.
+    chunks_total: Mapped[int | None] = mapped_column(Integer)
+    chunks_keyword_only: Mapped[int | None] = mapped_column(Integer)
+    chunks_capped: Mapped[int | None] = mapped_column(Integer)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

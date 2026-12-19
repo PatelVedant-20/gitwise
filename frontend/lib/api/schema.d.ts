@@ -946,6 +946,21 @@ export interface components {
             /** Error */
             error: string | null;
             /**
+             * Chunks Total
+             * @description Chunks stored for the repository. Null for older imports.
+             */
+            chunks_total?: number | null;
+            /**
+             * Chunks Keyword Only
+             * @description Chunks searched by words only (tests, generated files, over the cap).
+             */
+            chunks_keyword_only?: number | null;
+            /**
+             * Chunks Capped
+             * @description Of those, how many were left out only because of the cap.
+             */
+            chunks_capped?: number | null;
+            /**
              * Too Large
              * @description True when the repository was refused for its size or file count.
              */

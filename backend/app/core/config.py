@@ -74,6 +74,11 @@ class Settings(BaseSettings):
     llm_max_output_tokens: int = 1024
     # Texts per embedding request (the Gemini batch endpoint accepts up to 100).
     embed_batch_size: int = 50
+    # Most chunks embedded per repository (0 = no cap). Source goes first, then docs, then
+    # examples; the rest stay searchable by words. About a day of the free daily quota.
+    embed_max_chunks: int = 900
+    # Test files are stored and searchable by words but are not embedded.
+    embed_skip_tests: bool = True
     # Tries per batch when the provider answers 429 or is briefly down, and the longest pause.
     embed_max_attempts: int = 4
     embed_backoff_cap_seconds: float = 30.0

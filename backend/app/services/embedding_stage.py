@@ -47,13 +47,16 @@ def embedding_text(path: str, symbol: str | None, content: str) -> str:
 
 
 async def coverage(session: AsyncSession, repo_id: int) -> Coverage:
-    """How many of the repository's chunks have an embedding."""
+    """How many of the repository's embeddable chunks have an embedding.
+
+    Keyword-only chunks are not counted: they are never embedded, so they never hold it up.
+    """
     row = (
         await session.execute(
             select(
                 func.count(CodeChunk.id),
                 func.count(CodeChunk.embedding),
-            ).where(CodeChunk.repo_id == repo_id)
+            ).where(CodeChunk.repo_id == repo_id, CodeChunk.keyword_only.is_(False))
         )
     ).one()
     return Coverage(embedded=int(row[1]), total=int(row[0]))
@@ -86,7 +89,11 @@ async def embed_pending(
         rows = (
             await session.execute(
                 select(CodeChunk.id, CodeChunk.path, CodeChunk.symbol, CodeChunk.content)
-                .where(CodeChunk.repo_id == repo_id, CodeChunk.embedding.is_(None))
+                .where(
+                    CodeChunk.repo_id == repo_id,
+                    CodeChunk.embedding.is_(None),
+                    CodeChunk.keyword_only.is_(False),
+                )
                 .order_by(CodeChunk.id)
                 .limit(batch_size)
             )

@@ -469,3 +469,103 @@ async def test_importing_a_finished_repo_still_returns_200_without_queueing(
     with mock_github():
         again = await client.post("/api/v1/repos", json=URL, headers=HEADERS)
     assert again.status_code == 200 and enqueued == [job.id]
+
+
+# ---- the embedding policy: tests and the cap stay keyword-only ----------------------------
+
+POLICY_PROJECT = {
+    "o-n-ccc/app/a.py": "def fa():\n    return 1\n",
+    "o-n-ccc/app/b.py": "def fb():\n    return 2\n\n\ndef fc():\n    return 3\n",
+    "o-n-ccc/tests/test_a.py": "from app import a\n\n\ndef test_fa():\n    assert a.fa() == 1\n",
+    "o-n-ccc/README.md": "# Demo\n\nHello.\n",
+    "o-n-ccc/examples/demo.py": "print('demo')\n",
+}
+
+
+async def keyword_only_paths(
+    factory: async_sessionmaker[AsyncSession], repo_id: int
+) -> tuple[set[str], set[str]]:
+    async with factory() as session:
+        rows = (
+            await session.execute(
+                select(CodeChunk.path, CodeChunk.keyword_only, CodeChunk.embedding).where(
+                    CodeChunk.repo_id == repo_id
+                )
+            )
+        ).all()
+    only = {path for path, flag, _ in rows if flag}
+    embedded = {path for path, _, vector in rows if vector is not None}
+    return only, embedded
+
+
+async def test_test_files_are_stored_but_never_embedded(
+    committed_job: int, session_factory: async_sessionmaker[AsyncSession], zipball: Any
+) -> None:
+    zipball.get(ZIP_URL).respond(content=zip_bytes(POLICY_PROJECT))
+    embedder = FakeEmbeddingProvider()
+    await run_job(session_factory, committed_job, embedder)
+
+    job, repo, embedded, total = await state(session_factory, committed_job)
+    only, has_vector = await keyword_only_paths(session_factory, repo.id)
+    assert only == {"tests/test_a.py"}
+    assert "tests/test_a.py" not in has_vector and "app/a.py" in has_vector
+    assert not any("test_fa" in text for text in embedder.documents)
+    # The job is complete although one chunk has no vector: it is not waiting for one.
+    assert (job.stage, job.progress) == (JobStage.DONE, 100)
+    assert embedded == total and total == 5  # the test chunk is not part of the total
+    assert (job.chunks_total, job.chunks_keyword_only, job.chunks_capped) == (7, 2, 0)
+
+
+async def test_the_cap_keeps_source_then_docs_then_examples(
+    committed_job: int, session_factory: async_sessionmaker[AsyncSession], zipball: Any
+) -> None:
+    zipball.get(ZIP_URL).respond(content=zip_bytes(POLICY_PROJECT))
+    await run_job(session_factory, committed_job, FakeEmbeddingProvider(), embed_max_chunks=4)
+
+    job, repo, embedded, total = await state(session_factory, committed_job)
+    only, has_vector = await keyword_only_paths(session_factory, repo.id)
+    # Four chunks fit: the three source chunks, then the README. Examples and tests are left.
+    assert only == {"tests/test_a.py", "examples/demo.py"}
+    assert has_vector == {"app/a.py", "app/b.py", "README.md"}
+    assert embedded == total == 4
+    assert (job.chunks_total, job.chunks_keyword_only, job.chunks_capped) == (7, 3, 1)
+
+
+async def test_a_keyword_only_chunk_is_still_found_by_words_and_still_readable(
+    committed_job: int, session_factory: async_sessionmaker[AsyncSession], zipball: Any
+) -> None:
+    from app.models import FileNode
+    from app.services.files import read_file_text
+
+    zipball.get(ZIP_URL).respond(content=zip_bytes(POLICY_PROJECT))
+    await run_job(session_factory, committed_job, FakeEmbeddingProvider())
+    _, repo, _, _ = await state(session_factory, committed_job)
+
+    async with session_factory() as session:
+        node = await session.scalar(
+            select(FileNode).where(FileNode.repo_id == repo.id, FileNode.path == "tests/test_a.py")
+        )
+        assert node is not None
+        text, cut = await read_file_text(session, node)
+        assert "assert a.fa() == 1" in text and not cut
+        # Full-text search does not need a vector.
+        from app.services.retrieval import full_text_search
+
+        hits = await full_text_search(session, repo.id, "test_fa", 5)
+        assert [hit.path for hit in hits] == ["tests/test_a.py"]
+
+
+async def test_a_resumed_job_does_not_embed_keyword_only_chunks(
+    committed_job: int, session_factory: async_sessionmaker[AsyncSession], zipball: Any
+) -> None:
+    zipball.get(ZIP_URL).respond(content=zip_bytes(POLICY_PROJECT))
+    first = FakeEmbeddingProvider(fail_after=2)
+    with pytest.raises(QuotaPaused):
+        await run_job(session_factory, committed_job, first)
+    second = FakeEmbeddingProvider()
+    await run_job(session_factory, committed_job, second)
+
+    _, repo, embedded, total = await state(session_factory, committed_job)
+    only, has_vector = await keyword_only_paths(session_factory, repo.id)
+    assert only == {"tests/test_a.py"} and "tests/test_a.py" not in has_vector
+    assert embedded == total == 5
