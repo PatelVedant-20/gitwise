@@ -55,12 +55,12 @@ describe("AnswerBlock, checked answer", () => {
     renderWithClient(<AnswerBlock repoId={3} text={ANSWER} checked />);
     expect(
       await screen.findByRole("button", {
-        name: "app/service.py, lines 8 to 13",
+        name: "app/service.py:L8-L13, lines 8 to 13",
       }),
     ).toHaveTextContent("app/service.py:L8-L13");
     // A single line is "line 2", and shows as L2.
     const single = screen.getByRole("button", {
-      name: "app/models.py, line 2",
+      name: "app/models.py:L2, line 2",
     });
     expect(single).toHaveTextContent("app/models.py:L2");
     expect(screen.getByText("apply_discount").tagName).toBe("CODE");
@@ -87,7 +87,7 @@ describe("AnswerBlock, checked answer", () => {
       name: "app/service.py, lines 8 to 13",
     });
     const second = screen.getByRole("button", {
-      name: "app/models.py, line 2",
+      name: "app/models.py:L2, line 2",
     });
 
     await userEvent.hover(second);
@@ -100,7 +100,7 @@ describe("AnswerBlock, checked answer", () => {
     await userEvent.unhover(second);
     await userEvent.tab(); // Into the first chip.
     const first = screen.getByRole("button", {
-      name: "app/service.py, lines 8 to 13",
+      name: "app/service.py:L8-L13, lines 8 to 13",
     });
     first.focus();
     expect(
@@ -114,7 +114,7 @@ describe("AnswerBlock, checked answer", () => {
   it("selects a reference on click, for touch and for people who do not hover", async () => {
     renderWithClient(<AnswerBlock repoId={3} text={ANSWER} checked />);
     await userEvent.click(
-      await screen.findByRole("button", { name: "app/models.py, line 2" }),
+      await screen.findByRole("button", { name: "app/models.py:L2, line 2" }),
     );
     expect(
       await screen.findByRole("region", { name: "app/models.py, line 2" }),
@@ -127,7 +127,7 @@ describe("AnswerBlock, checked answer", () => {
       await screen.findByRole("link", { name: "Open in files" }),
     ).toHaveAttribute("href", "/repos/3/files?path=app%2Fservice.py#L8-L13");
     await userEvent.click(
-      screen.getByRole("button", { name: "app/models.py, line 2" }),
+      screen.getByRole("button", { name: "app/models.py:L2, line 2" }),
     );
     await waitFor(() =>
       expect(
@@ -184,7 +184,7 @@ describe("AnswerBlock, checked answer", () => {
     ).toBeInTheDocument();
     // The chip and the link to open the file are still there.
     expect(
-      screen.getByRole("button", { name: "gone.py, lines 1 to 2" }),
+      screen.getByRole("button", { name: "gone.py:L1-L2, lines 1 to 2" }),
     ).toBeInTheDocument();
   });
 
@@ -261,7 +261,7 @@ describe("AnswerBlock, answer still arriving", () => {
     );
     expect(
       await screen.findByRole("button", {
-        name: "app/service.py, lines 8 to 13",
+        name: "app/service.py:L8-L13, lines 8 to 13",
       }),
     ).toBeInTheDocument();
   });

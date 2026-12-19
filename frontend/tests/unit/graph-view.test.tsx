@@ -87,8 +87,12 @@ describe("GraphView, dependencies", () => {
   it("draws a button for every box with a spoken description, and has no axe violations", async () => {
     const { container } = view();
     const app = await screen.findByRole("button", {
-      name: "app/ Python, 5 files, imported by tests/ and web/, uses fastapi",
+      name: "app/ Python, 5 files",
     });
+    // The name is the visible text (WCAG 2.5.3); the connections come as the description.
+    expect(app).toHaveAccessibleDescription(
+      "imported by tests/ and web/, uses fastapi",
+    );
     expect(app).toHaveAttribute("aria-pressed", "false");
     expect(
       screen.getAllByRole("button", {

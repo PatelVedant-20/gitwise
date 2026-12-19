@@ -26,7 +26,8 @@ function Chip({ citation, active, controls, onActivate }: ChipProps) {
   return (
     <button
       type="button"
-      aria-label={`${citation.path}, ${describeLines(citation.start, citation.end)}`}
+      // The name starts with the visible text, as WCAG 2.5.3 asks, then says the lines in words.
+      aria-label={`${citation.path}:${shortLines(citation.start, citation.end)}, ${describeLines(citation.start, citation.end)}`}
       aria-controls={controls}
       aria-pressed={active}
       onClick={() => onActivate(citation)}
