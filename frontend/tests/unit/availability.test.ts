@@ -123,9 +123,53 @@ describe("availability", () => {
       expect(availability(tooLarge, section)).toMatchObject({
         available: false,
         tone: "bad",
-        title: "This repository is too large",
-        message: "Over the 50 MB limit.",
+        message: "Over the 50 MB limit. Try a smaller repository.",
       });
     }
+  });
+});
+
+describe("too-large message", () => {
+  it("adds the next step when the message does not say it", () => {
+    const repo = makeRepo({
+      status: "failed",
+      job: {
+        stage: "failed",
+        error_code: "repo_too_large",
+        too_large: true,
+        error: "This repository is 80 MB. The limit is 50 MB.",
+      },
+    });
+    expect(availability(repo, "files")).toEqual({
+      available: false,
+      tone: "bad",
+      message:
+        "This repository is 80 MB. The limit is 50 MB. Try a smaller repository.",
+    });
+  });
+
+  it("does not repeat a next step the message already has, and has no title", () => {
+    const result = availability(tooLarge, "chat");
+    expect(result).toEqual({
+      available: false,
+      tone: "bad",
+      message: "Over the 50 MB limit. Try a smaller repository.",
+    });
+  });
+});
+
+describe("sectionFromPath", () => {
+  it.each([
+    ["/repos/3", "overview"],
+    ["/repos/3/chat", "chat"],
+    ["/repos/3/files", "files"],
+    ["/repos/3/files/some/path", "files"],
+    ["/repos/3/graph", "graph"],
+    ["/repos/3/analysis", "analysis"],
+    ["/repos/3/chatter", "overview"],
+    ["/repos/33/chat", "overview"],
+  ])("%s is %s", async (path, section) => {
+    const { sectionFromPath } = await import("@/lib/repos/availability");
+    expect(sectionFromPath(path, 3)).toBe(section);
   });
 });
