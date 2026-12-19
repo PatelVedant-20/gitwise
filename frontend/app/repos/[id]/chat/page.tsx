@@ -1,13 +1,14 @@
 import type { Metadata } from "next";
+import { ChatView } from "@/components/chat/chat-view";
 import { TabGate } from "@/components/repos/tab-gate";
 
 export const metadata: Metadata = { title: "Chat" };
 
-export default function Page() {
+export default function ChatPage() {
   return (
     <TabGate section="chat" title="Chat">
-      <h2 className="font-heading text-section">Chat</h2>
-      <p className="mt-3 max-w-xl text-muted">Chat is built in a later step.</p>
+      <h2 className="sr-only">Chat</h2>
+      <ChatView />
     </TabGate>
   );
 }
