@@ -1,14 +1,14 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/auth";
-import { signInUrl } from "@/lib/auth/redirect";
+import { redirectFor } from "@/lib/auth/routes";
 
-/** Pages under /repos need a session. Visitors without one are sent to sign in, then back. */
+/** Runs before pages render, so redirects are immediate and nothing flashes. */
 export const proxy = auth((request) => {
-  if (request.auth) return NextResponse.next();
-  const returnTo = request.nextUrl.pathname + request.nextUrl.search;
-  return NextResponse.redirect(
-    new URL(signInUrl(returnTo), request.nextUrl.origin),
-  );
+  const { pathname, search, origin } = request.nextUrl;
+  const target = redirectFor(pathname, search, Boolean(request.auth));
+  return target
+    ? NextResponse.redirect(new URL(target, origin))
+    : NextResponse.next();
 });
 
-export const config = { matcher: ["/repos", "/repos/:path*"] };
+export const config = { matcher: ["/", "/signin", "/repos", "/repos/:path*"] };
