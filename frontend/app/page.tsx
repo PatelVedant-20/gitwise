@@ -13,7 +13,7 @@ export const metadata: Metadata = {
 export default function Home() {
   return (
     <Container className="py-16 sm:py-24">
-      <div className="grid gap-12 lg:grid-cols-[1fr_1.1fr] lg:gap-16">
+      <div className="grid grid-cols-1 gap-12 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] lg:gap-16">
         <div>
           <p className="font-mono text-sm text-muted">
             Public GitHub repositories

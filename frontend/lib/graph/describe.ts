@@ -53,16 +53,24 @@ export function relationsOf(
   };
 }
 
-/** "app/ 5 files, imported by web/ and tests/, uses fastapi" */
-export function describeNode(node: GraphNode, relations: Relations): string {
-  const parts = [nodeKindText(node)];
+/** "imported by web/ and tests/, uses fastapi", or "not connected to anything shown". */
+export function relationsText(relations: Relations): string {
+  const parts: string[] = [];
   if (relations.importedBy.length)
     parts.push(
       `imported by ${joinNames(relations.importedBy.map(displayLabel))}`,
     );
   if (relations.imports.length)
     parts.push(`uses ${joinNames(relations.imports.map(displayLabel))}`);
-  if (parts.length === 1 && node.kind !== "external")
-    parts.push("not connected to anything shown");
-  return `${displayLabel(node)} ${parts.join(", ")}`;
+  return parts.join(", ") || "not connected to anything shown";
+}
+
+/** "app/ Python, 5 files, imported by web/ and tests/, uses fastapi" */
+export function describeNode(node: GraphNode, relations: Relations): string {
+  const connected = relations.importedBy.length + relations.imports.length > 0;
+  const text =
+    connected || node.kind !== "external" ? relationsText(relations) : "";
+  return [`${displayLabel(node)} ${nodeKindText(node)}`, text]
+    .filter(Boolean)
+    .join(", ");
 }

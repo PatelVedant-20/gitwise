@@ -8,7 +8,12 @@ import { Notice } from "@/components/ui/notice";
 import { LoadingRegion, Skeleton } from "@/components/ui/skeleton";
 import { useRepoContext } from "@/components/repos/repo-context";
 import { describeError } from "@/lib/api/error";
-import { describeNode, displayLabel, relationsOf } from "@/lib/graph/describe";
+import {
+  describeNode,
+  displayLabel,
+  relationsOf,
+  relationsText,
+} from "@/lib/graph/describe";
 import { layoutGraph, normalizeEdges } from "@/lib/graph/layout";
 import {
   MAX_DEPTH,
@@ -181,7 +186,7 @@ function Dependencies({ repoId, settings, change }: DependenciesProps) {
   const relations = node ? relationsOf(node.id, model.edges, model.byId) : null;
   const describe = (id: string) => {
     const n = model.byId.get(id);
-    return n ? describeNode(n, relationsOf(id, model.edges, model.byId)) : "";
+    return n ? relationsText(relationsOf(id, model.edges, model.byId)) : "";
   };
 
   return (
