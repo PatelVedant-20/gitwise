@@ -94,7 +94,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Repo */
+        /**
+         * Get Repo
+         * @description One repo, with its job, chunk count, languages and description, like a list row.
+         */
         get: operations["get_repo_api_v1_repos__repo_id__get"];
         put?: never;
         post?: never;
@@ -1563,7 +1566,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RepoOut"];
+                    "application/json": components["schemas"]["RepoListItem"];
                 };
             };
             /** @description Missing or invalid session token (`unauthorized`). */
