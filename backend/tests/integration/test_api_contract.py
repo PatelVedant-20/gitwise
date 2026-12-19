@@ -130,6 +130,7 @@ EXPECTED_OPERATIONS = {
     ("post", "/api/v1/repos"),
     ("get", "/api/v1/repos"),
     ("get", "/api/v1/repos/{repo_id}"),
+    ("delete", "/api/v1/repos/{repo_id}"),
     ("get", "/api/v1/jobs/{job_id}"),
     ("get", "/api/v1/jobs/{job_id}/events"),
     ("get", "/api/v1/repos/{repo_id}/tree"),
@@ -179,6 +180,8 @@ def test_openapi_responses_are_all_typed(schema: dict[str, dict[str, dict[str, o
         for method, operation in operations.items():
             responses: dict[str, dict[str, object]] = operation["responses"]  # type: ignore[assignment]
             for status, response in responses.items():
+                if status == "204":  # No content by definition.
+                    continue
                 content = response.get("content", {})
                 assert content, f"{method} {path} {status} has no typed body"
                 media_type = (

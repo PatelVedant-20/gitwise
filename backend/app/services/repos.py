@@ -7,7 +7,7 @@ file count), writes two rows and publishes one task.
 import logging
 from dataclasses import dataclass
 
-from sqlalchemy import ColumnElement, exists, func, or_, select
+from sqlalchemy import ColumnElement, delete, exists, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -217,6 +217,16 @@ async def get_repo(session: AsyncSession, user: User, repo_id: int) -> Repositor
     if repo is None:
         raise _not_found("Repository")
     return repo
+
+
+async def unlink_repo(session: AsyncSession, user: User, repo_id: int) -> None:
+    """Remove the repo from this user's list. The shared repository row is never touched."""
+    result = await session.execute(
+        delete(UserRepo).where(UserRepo.user_id == user.id, UserRepo.repo_id == repo_id)
+    )
+    if result.rowcount == 0:  # type: ignore[attr-defined]
+        raise _not_found("Repository")
+    await session.commit()
 
 
 async def get_linked_repo(session: AsyncSession, user: User, repo_id: int) -> Repository:
