@@ -42,7 +42,7 @@ export function FilesView() {
     router.push(filePageHref(repo.id, next), { scroll: false });
 
   return (
-    <div className="grid gap-8 lg:grid-cols-[19rem_minmax(0,1fr)] lg:gap-0">
+    <div className="grid grid-cols-1 gap-8 lg:grid-cols-[19rem_minmax(0,1fr)] lg:gap-0">
       <aside
         aria-label="File browser"
         className="lg:border-r lg:border-rule lg:pr-6"

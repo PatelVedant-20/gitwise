@@ -22,7 +22,10 @@ export function CitationExcerpt({ id, repoId, citation }: Props) {
         <span className="break-all">
           {citation.path} {shortLines(citation.start, citation.end)}
         </span>
-        <Link href={href} className="rounded-chip underline underline-offset-4">
+        <Link
+          href={href}
+          className="inline-block rounded-chip py-1 underline underline-offset-4"
+        >
           Open in files
         </Link>
       </div>

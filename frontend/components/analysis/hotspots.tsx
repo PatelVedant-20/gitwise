@@ -8,7 +8,7 @@ type Props = { analysis: Analysis; repoId: number };
 const filePath = (path: string, repoId: number) => (
   <Link
     href={filePageHref(repoId, path)}
-    className="break-all font-mono underline-offset-4 hover:underline"
+    className="inline-block break-all py-1 font-mono underline-offset-4 hover:underline"
   >
     {path}
   </Link>
@@ -30,7 +30,7 @@ export function Hotspots({ analysis, repoId }: Props) {
           the ranking uses complexity only.
         </p>
       ) : null}
-      <Table caption="Tech debt hotspots" className="text-sm">
+      <Table caption="Tech debt hotspots" className="min-w-[34rem] text-sm">
         <thead>
           <tr>
             <Th>File</Th>
@@ -94,7 +94,7 @@ export function FlaggedFiles({ analysis, repoId }: Props) {
         Flagged when a function&apos;s complexity is over {function_ccn} or a
         file has more than {file_lines.toLocaleString("en")} lines.
       </p>
-      <Table caption="Large or complex files" className="text-sm">
+      <Table caption="Large or complex files" className="min-w-[36rem] text-sm">
         <thead>
           <tr>
             <Th>File</Th>

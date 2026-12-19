@@ -33,7 +33,7 @@ export function RisksList({ items, unpinned, hidden }: Props) {
               {item.href ? (
                 <Link
                   href={item.href}
-                  className="shrink-0 text-sm underline underline-offset-4"
+                  className="inline-block shrink-0 py-1 text-sm underline underline-offset-4"
                 >
                   {item.linkLabel}
                 </Link>

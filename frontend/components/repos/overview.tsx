@@ -275,7 +275,7 @@ export function Overview() {
               <li key={question}>
                 <Link
                   href={`/repos/${repo.id}/chat?q=${encodeURIComponent(question)}`}
-                  className="rounded-chip text-lg underline decoration-1 underline-offset-4"
+                  className="inline-block rounded-chip py-1 text-lg underline decoration-1 underline-offset-4"
                 >
                   {question}
                 </Link>

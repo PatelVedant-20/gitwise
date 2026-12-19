@@ -84,7 +84,7 @@ export function RepoHeader({ repo, mode }: Props) {
       <p className="text-sm">
         <Link
           href="/repos"
-          className="rounded-chip text-muted underline underline-offset-4"
+          className="inline-block rounded-chip py-1 text-muted underline underline-offset-4"
         >
           All repositories
         </Link>
