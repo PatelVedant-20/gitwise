@@ -10,8 +10,9 @@ fails the job: without a model the overview is just missing.
 """
 
 import logging
+import math
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -76,6 +77,36 @@ WAITING_MESSAGE = (
     "Waiting for the free AI quota to reset. You can browse the code now; "
     "search will be ready automatically."
 )
+
+DAILY_BUCKET = "rpd"
+
+
+def _duration(seconds: float) -> str:
+    """ "about 5 minutes", "about 1 hour 12 minutes": rounded up to a whole minute."""
+    minutes = max(1, math.ceil(seconds / 60))
+    hours, rest = divmod(minutes, 60)
+    if hours == 0:
+        return f"{minutes} minute{'s' if minutes != 1 else ''}"
+    text = f"{hours} hour{'s' if hours != 1 else ''}"
+    return text if rest == 0 else f"{text} {rest} minute{'s' if rest != 1 else ''}"
+
+
+def waiting_message(pause: QuotaPaused, now: datetime | None = None) -> str:
+    """What to show while embedding waits for quota. Says which limit, and when it resumes."""
+    if pause.reason is None:
+        return WAITING_MESSAGE
+    moment = (now or datetime.now(UTC)) + timedelta(seconds=pause.retry_after)
+    when = f"in about {_duration(pause.retry_after)} (around {moment:%H:%M} UTC)"
+    if pause.reason == DAILY_BUCKET:
+        return (
+            "Paused: the free daily AI limit for search is used up. You can browse the code now; "
+            f"it resumes automatically {when}."
+        )
+    return (
+        "Waiting for the free AI quota to reset. You can browse the code now; "
+        f"search will be ready automatically {when}."
+    )
+
 
 Publish = Callable[[JobEvent], Awaitable[None]]
 
@@ -303,9 +334,9 @@ async def _embed(
             on_batch=on_batch,
             model=settings.embed_model,
         )
-    except QuotaPaused:
+    except QuotaPaused as pause:
         # Everything embedded so far is saved. Tell the user why nothing moves for a while.
-        await progress.notice(WAITING_CODE, WAITING_MESSAGE)
+        await progress.notice(WAITING_CODE, waiting_message(pause))
         raise
     except EmbeddingStageError:
         await session.rollback()

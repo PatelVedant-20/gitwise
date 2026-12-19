@@ -185,3 +185,83 @@ async def test_a_call_can_cost_several_requests(redis_client: aioredis.Redis) ->
     await throttle.acquire("p", requests=4)
     with pytest.raises(ThrottleError):
         await throttle.acquire("p")
+
+
+# ---- which bucket decides, blocking, and giving a charge back ---------------------------------
+
+
+async def test_the_refused_call_says_which_bucket_decides(redis_client: aioredis.Redis) -> None:
+    clock = Clock()
+    throttle = make(redis_client, clock, p=ProviderLimits(rpm=100, rpd=100, tpm=100_000))
+    await throttle.acquire("p", requests=100)  # Empties both request buckets
+    with pytest.raises(ThrottleError) as caught:
+        await throttle.acquire("p", requests=50)
+    # The minute bucket needs 30 s to hold 50 again; the daily bucket needs 12 hours.
+    assert caught.value.bucket == "rpd"
+    assert caught.value.retry_after == pytest.approx(43_200, abs=1)
+
+    clock.now += 86_400  # A day later everything is full again
+    await throttle.acquire("p", requests=100)
+    clock.now += 31  # Only the minute bucket is short
+    with pytest.raises(ThrottleError) as minute:
+        await throttle.acquire("p", requests=100)
+    assert minute.value.bucket in ("rpm", "rpd")
+
+
+async def test_only_the_minute_bucket_decides_for_a_burst(redis_client: aioredis.Redis) -> None:
+    clock = Clock()
+    throttle = make(redis_client, clock, p=ProviderLimits(rpm=10, rpd=1000, tpm=1000))
+    await throttle.acquire("p", tokens=1000)
+    with pytest.raises(ThrottleError) as caught:
+        await throttle.acquire("p", tokens=500)
+    assert caught.value.bucket == "tpm" and caught.value.retry_after == pytest.approx(30, abs=0.1)
+
+
+async def test_a_refund_gives_the_charge_back_and_never_overfills(
+    redis_client: aioredis.Redis,
+) -> None:
+    clock = Clock()
+    throttle = make(redis_client, clock, p=ProviderLimits(rpd=10, tpm=100))
+    await throttle.acquire("p", tokens=60, requests=4)
+    await throttle.refund("p", tokens=60, requests=4)
+    await throttle.acquire("p", tokens=100, requests=10)  # Everything is available again
+    await throttle.refund("p", tokens=100, requests=10)
+    await throttle.refund("p", tokens=100, requests=10)  # A second refund cannot overfill
+    await throttle.acquire("p", tokens=100, requests=10)
+    with pytest.raises(ThrottleError):
+        await throttle.acquire("p", tokens=1, requests=1)
+
+
+async def test_a_refund_before_anything_was_taken_is_harmless(
+    redis_client: aioredis.Redis,
+) -> None:
+    throttle = make(redis_client, Clock(), p=ProviderLimits(rpd=10))
+    await throttle.refund("p", requests=3)
+    await throttle.acquire("p", requests=10)
+
+
+async def test_a_blocked_provider_refuses_every_call_until_the_time_is_up(
+    redis_client: aioredis.Redis,
+) -> None:
+    clock = Clock()
+    throttle = make(redis_client, clock, p=ProviderLimits(rpm=1000))
+    await throttle.block("p", 90)
+    with pytest.raises(ThrottleError) as caught:
+        await throttle.acquire("p")
+    assert caught.value.bucket == "provider"
+    assert caught.value.retry_after == pytest.approx(90, abs=0.01)
+    clock.now += 45
+    with pytest.raises(ThrottleError) as half:
+        await throttle.acquire("p")
+    assert half.value.retry_after == pytest.approx(45, abs=0.01)
+    clock.now += 46
+    await throttle.acquire("p")  # The block has ended
+
+
+async def test_a_block_on_one_provider_leaves_the_others_alone(
+    redis_client: aioredis.Redis,
+) -> None:
+    clock = Clock()
+    throttle = make(redis_client, clock, a=ProviderLimits(rpm=10), b=ProviderLimits(rpm=10))
+    await throttle.block("a", 60)
+    await throttle.acquire("b")

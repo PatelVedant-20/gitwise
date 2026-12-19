@@ -81,6 +81,10 @@ class Settings(BaseSettings):
     embed_skip_tests: bool = True
     # Tries per batch when the provider answers 429 or is briefly down, and the longest pause.
     embed_max_attempts: int = 4
+    # A batch that has to wait for a free slot in our own limits sleeps up to this long before
+    # the job pauses (a minute's limit refills in at most a minute). Longer waits, such as the
+    # daily limit, pause the job and show a resume time.
+    embed_inline_wait_seconds: float = 65.0
     embed_backoff_cap_seconds: float = 30.0
     # When the free quota runs out the job pauses and retries. This many pauses (at most
     # 30 minutes each) are allowed before the job gives up: 96 is about two days.
