@@ -1,4 +1,4 @@
-.PHONY: dev api worker web lint test migrate seed
+.PHONY: dev api worker web lint test e2e migrate seed
 
 # Windows has no prefork pool: run `make worker WORKER_POOL=solo` there.
 WORKER_POOL ?= prefork
@@ -22,6 +22,10 @@ lint:
 
 test:
 	cd backend && uv run pytest
+	cd frontend && pnpm test
+
+e2e:
+	cd frontend && pnpm e2e
 
 migrate:
 	cd backend && uv run alembic upgrade head

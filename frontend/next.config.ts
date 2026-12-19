@@ -1,8 +1,35 @@
 import type { NextConfig } from "next";
 
-// Standard hardening headers. A Content-Security-Policy is not here yet: a strict one needs a
-// per-request nonce, which means every page is rendered on demand (see the commit notes).
+const isDev = process.env.NODE_ENV !== "production";
+
+/** The API's origin, so the browser may call it and nothing else (ADR-0016). */
+function apiOrigin(): string | null {
+  try {
+    return new URL(process.env.NEXT_PUBLIC_API_URL ?? "").origin;
+  } catch {
+    return null;
+  }
+}
+
+// Inline scripts and styles are allowed because Next.js writes its page data inline, and a
+// per-request nonce would make every page render on demand. Everything else is locked down:
+// no other origin for scripts, frames, objects, forms or network calls.
+const contentSecurityPolicy = [
+  "default-src 'self'",
+  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""}`,
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data:",
+  "font-src 'self'",
+  `connect-src 'self'${apiOrigin() ? ` ${apiOrigin()}` : ""}${isDev ? " ws: wss:" : ""}`,
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self' https://github.com",
+  "frame-ancestors 'none'",
+].join("; ");
+
+// Standard hardening headers.
 const securityHeaders = [
+  { key: "Content-Security-Policy", value: contentSecurityPolicy },
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "X-Frame-Options", value: "DENY" },
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
