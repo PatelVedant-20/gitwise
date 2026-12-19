@@ -92,6 +92,14 @@ class AnalysisOut(BaseModel):
     updated_at: dict[str, datetime] = Field(
         description="When each kind (commit_insights, complexity, hotspots, risk) was computed."
     )
+    notes: dict[str, str] = Field(
+        default_factory=dict,
+        description=(
+            "One-sentence model-written notes on findings, by key: `complexity:<path>`, "
+            "`hotspot:<path>`, `dependency:<manifest>:<name>` and `untested:<folder>`. A "
+            "finding without a note has none yet. Secrets never get one."
+        ),
+    )
 
 
 class AnalysisRunOut(BaseModel):

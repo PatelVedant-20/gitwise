@@ -361,12 +361,12 @@ async def test_a_run_labels_the_architecture_once_and_then_leaves_it_alone(
     assert row is not None and row.architecture is not None
     assert Architecture.model_validate(row.architecture).source == "model"
     assert row.summary == SUMMARY_TEXT
-    calls = len(completer.calls)  # One for the overview, one for the labels
+    calls = len(completer.calls)  # The overview, the labels and the finding notes
 
     await run_analysis(
         db_session, redis_client, github(), registry(), repo_id, Settings(), now=NOW, llm=llm
     )
-    assert calls == 2 and len(completer.calls) == calls
+    assert calls == 3 and len(completer.calls) == calls
 
 
 async def test_a_deleted_repo_ends_the_run_as_failed(
