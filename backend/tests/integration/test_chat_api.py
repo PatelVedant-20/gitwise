@@ -483,3 +483,121 @@ async def test_the_dropped_citation_count_is_logged_once_per_answer(
     record = lines[0]
     assert (record.found, record.valid, record.dropped) == (3, 1, 2)  # type: ignore[attr-defined]
     assert record.repo_id == world.repo_id  # type: ignore[attr-defined]
+
+
+# ---- saved conversations --------------------
+
+
+async def ask_as_other(client: AsyncClient, repo_id: int, message: str) -> int:
+    response = await client.post(
+        f"/api/v1/repos/{repo_id}/chat", json={"message": message}, headers=OTHER
+    )
+    return int(events(response.text)[-1][1]["session_id"])
+
+
+async def test_sessions_are_listed_newest_activity_first_titled_by_the_first_question(
+    client: AsyncClient, world: World
+) -> None:
+    first = events((await ask(client, world.repo_id, "First question about passwords")).text)
+    second = events((await ask(client, world.repo_id, "Second question")).text)
+    first_id, second_id = first[-1][1]["session_id"], second[-1][1]["session_id"]
+
+    listed = await client.get(f"/api/v1/repos/{world.repo_id}/chat/sessions", headers=ME)
+    assert listed.status_code == 200
+    body = listed.json()
+    assert body["total"] == 2
+    assert [(s["id"], s["title"]) for s in body["items"]] == [
+        (second_id, "Second question"),
+        (first_id, "First question about passwords"),
+    ]
+
+    # Continuing the older conversation moves it to the top.
+    await ask(client, world.repo_id, "Follow-up", session_id=first_id)
+    again = await client.get(f"/api/v1/repos/{world.repo_id}/chat/sessions", headers=ME)
+    assert [s["id"] for s in again.json()["items"]] == [first_id, second_id]
+    top = again.json()["items"][0]
+    assert top["last_message_at"] >= top["created_at"]
+
+
+async def test_a_long_first_question_gives_a_shortened_title(
+    client: AsyncClient, world: World
+) -> None:
+    await ask(client, world.repo_id, "word " * 100)
+    listed = await client.get(f"/api/v1/repos/{world.repo_id}/chat/sessions", headers=ME)
+    assert len(listed.json()["items"][0]["title"]) == 80
+
+
+async def test_the_list_never_includes_another_users_or_another_repos_conversations(
+    client: AsyncClient, world: World
+) -> None:
+    await ask_as_other(client, world.other_repo_id, "theirs")
+    await ask(client, world.repo_id, "mine")
+    listed = await client.get(f"/api/v1/repos/{world.repo_id}/chat/sessions", headers=ME)
+    assert [s["title"] for s in listed.json()["items"]] == ["mine"]
+
+
+async def test_listing_sessions_of_a_repo_you_did_not_import_is_404(
+    client: AsyncClient, world: World
+) -> None:
+    response = await client.get(f"/api/v1/repos/{world.other_repo_id}/chat/sessions", headers=ME)
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "not_found"
+
+
+async def test_chat_history_needs_a_token(client: AsyncClient, world: World) -> None:
+    listed = await client.get(f"/api/v1/repos/{world.repo_id}/chat/sessions")
+    messages = await client.get(f"/api/v1/repos/{world.repo_id}/chat/sessions/1/messages")
+    assert (listed.status_code, messages.status_code) == (401, 401)
+
+
+async def test_messages_come_back_oldest_first_with_validated_citations(
+    client: AsyncClient, world: World
+) -> None:
+    done = events((await ask(client, world.repo_id, "How is the password checked?")).text)[-1][1]
+    await ask(client, world.repo_id, "And resets?", session_id=done["session_id"])
+
+    response = await client.get(
+        f"/api/v1/repos/{world.repo_id}/chat/sessions/{done['session_id']}/messages", headers=ME
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["session"]["id"] == done["session_id"]
+    assert body["session"]["title"] == "How is the password checked?"
+    messages = body["messages"]
+    assert [m["role"] for m in messages] == ["user", "assistant", "user", "assistant"]
+    assert messages[0]["content"] == "How is the password checked?"
+    assert messages[0]["citations"] == []
+    assert messages[1]["content"] == CLEANED
+    assert messages[1]["citations"] == [{"path": "app/module.py", "start_line": 1, "end_line": 1}]
+    assert [m["id"] for m in messages] == sorted(m["id"] for m in messages)
+
+
+async def test_another_users_conversation_is_404(client: AsyncClient, world: World) -> None:
+    mine = events((await ask(client, world.repo_id)).text)[-1][1]["session_id"]
+    response = await client.get(
+        f"/api/v1/repos/{world.repo_id}/chat/sessions/{mine}/messages", headers=OTHER
+    )
+    assert response.status_code == 404  # OTHER has not imported this repo either
+
+
+async def test_a_conversation_read_through_another_repo_or_unknown_id_is_404(
+    client: AsyncClient, world: World
+) -> None:
+    mine = events((await ask(client, world.repo_id)).text)[-1][1]["session_id"]
+    async with world.factory() as session:
+        session.add(UserRepo(user_id=world.other, repo_id=world.repo_id))
+        session.add(UserRepo(user_id=world.me, repo_id=world.other_repo_id))
+        await session.commit()
+
+    # The other user now has the repo linked, but the conversation is still not theirs.
+    theirs = await client.get(
+        f"/api/v1/repos/{world.repo_id}/chat/sessions/{mine}/messages", headers=OTHER
+    )
+    # Mine, asked through a different repo of mine.
+    wrong_repo = await client.get(
+        f"/api/v1/repos/{world.other_repo_id}/chat/sessions/{mine}/messages", headers=ME
+    )
+    unknown = await client.get(
+        f"/api/v1/repos/{world.repo_id}/chat/sessions/999999999/messages", headers=ME
+    )
+    assert [r.status_code for r in (theirs, wrong_repo, unknown)] == [404, 404, 404]

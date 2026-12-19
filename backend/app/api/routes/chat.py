@@ -1,13 +1,17 @@
 """Ask a question about an indexed repository and stream the answer."""
 
-from fastapi import APIRouter, Depends
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Query
 
 from app.api.deps import CurrentUser, DbSession, EmbedderDep, LlmDep, SessionMakerDep, SettingsDep
 from app.api.responses import EventStreamResponse, error_responses
 from app.core.config import get_settings
 from app.core.rate_limit import rate_limit
-from app.schemas.chat import ChatRequest
+from app.schemas.chat import ChatHistoryOut, ChatRequest, ChatSessionOut
+from app.schemas.common import Page
 from app.services import chat as chat_service
+from app.services import chat_history
 
 router = APIRouter(prefix="/repos", tags=["chat"])
 
@@ -50,3 +54,39 @@ async def chat(
         chat_service.stream_chat(start, maker=maker, llm=llm, embedder=embedder, settings=settings),
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+_read_limit = Depends(rate_limit("repo_read", _settings.read_rate_limit, 60))
+
+
+@router.get(
+    "/{repo_id}/chat/sessions",
+    response_model=Page[ChatSessionOut],
+    dependencies=[_read_limit],
+    responses=error_responses(401, 404, 422, 429),
+)
+async def list_chat_sessions(
+    repo_id: int,
+    user: CurrentUser,
+    session: DbSession,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> Page[ChatSessionOut]:
+    """The caller's conversations about this repository, most recent first.
+
+    The title is the first question. Only repositories in the caller's own list are available.
+    """
+    return await chat_history.list_sessions(session, user, repo_id, limit, offset)
+
+
+@router.get(
+    "/{repo_id}/chat/sessions/{session_id}/messages",
+    response_model=ChatHistoryOut,
+    dependencies=[_read_limit],
+    responses=error_responses(401, 404, 422, 429),
+)
+async def get_chat_messages(
+    repo_id: int, session_id: int, user: CurrentUser, session: DbSession
+) -> ChatHistoryOut:
+    """One of the caller's conversations with all its messages, oldest first."""
+    return await chat_history.get_history(session, user, repo_id, session_id)

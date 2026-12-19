@@ -1,6 +1,7 @@
 """Chat request and the payloads of the server-sent events it answers with."""
 
-from typing import Annotated
+from datetime import datetime
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, StringConstraints
 
@@ -56,3 +57,29 @@ class ErrorEvent(BaseModel):
 
     code: str
     message: str
+
+
+class ChatSessionOut(BaseModel):
+    """One conversation in a repository, as listed in the sidebar."""
+
+    id: int
+    title: str = Field(description="The first question, shortened.")
+    created_at: datetime
+    last_message_at: datetime
+
+
+class ChatMessageOut(BaseModel):
+    id: int
+    role: Literal["user", "assistant"]
+    content: str
+    citations: list[CitationOut] = Field(
+        description="Validated citations of an answer. Empty for questions."
+    )
+    created_at: datetime
+
+
+class ChatHistoryOut(BaseModel):
+    """A conversation with its messages, oldest first."""
+
+    session: ChatSessionOut
+    messages: list[ChatMessageOut]
