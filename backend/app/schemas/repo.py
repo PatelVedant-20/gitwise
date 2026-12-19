@@ -89,6 +89,16 @@ class JobOut(BaseModel):
     # Switch on the code; the message is for display.
     error_code: str | None
     error: str | None
+    chunks_total: int | None = Field(
+        default=None, description="Chunks stored for the repository. Null for older imports."
+    )
+    chunks_keyword_only: int | None = Field(
+        default=None,
+        description="Chunks searched by words only (tests, generated files, over the cap).",
+    )
+    chunks_capped: int | None = Field(
+        default=None, description="Of those, how many were left out only because of the cap."
+    )
 
     @computed_field  # type: ignore[prop-decorator]
     @property

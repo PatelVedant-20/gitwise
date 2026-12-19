@@ -144,8 +144,26 @@ async def test_get_job(client: AsyncClient, db_session: AsyncSession) -> None:
         "progress": 40,
         "error_code": None,
         "error": None,
+        "chunks_total": None,
+        "chunks_keyword_only": None,
+        "chunks_capped": None,
         "too_large": False,
     }
+
+
+async def test_get_job_reports_the_embedding_policy_counts(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    me = await make_user(db_session, 601)
+    _, job = await make_repo(db_session, me)
+    job.chunks_total, job.chunks_keyword_only, job.chunks_capped = 1803, 815, 0
+    await db_session.flush()
+    body = (await client.get(f"/api/v1/jobs/{job.id}", headers=ME)).json()
+    assert (body["chunks_total"], body["chunks_keyword_only"], body["chunks_capped"]) == (
+        1803,
+        815,
+        0,
+    )
 
 
 async def test_reads_require_a_session(client: AsyncClient) -> None:

@@ -1,6 +1,7 @@
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     Computed,
     ForeignKey,
@@ -9,6 +10,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    false,
 )
 from sqlalchemy.dialects.postgresql import TSVECTOR
 from sqlalchemy.orm import Mapped, mapped_column
@@ -56,4 +58,7 @@ class CodeChunk(Base):
     content: Mapped[str] = mapped_column(Text)
     # Filled in by the embedding stage; NULL until then. See ADR-0005.
     embedding: Mapped[list[float] | None] = mapped_column(Vector(EMBEDDING_DIM))
+    # True for chunks that are stored and searchable by words but never embedded: tests,
+    # generated files and anything past the per-repository cap (see services/embed_policy.py).
+    keyword_only: Mapped[bool] = mapped_column(Boolean, server_default=false())
     tsv: Mapped[str] = mapped_column(TSVECTOR, Computed(TSV_EXPRESSION, persisted=True))
