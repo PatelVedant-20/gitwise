@@ -214,6 +214,28 @@ async def test_quota_running_out_pauses_the_job_and_keeps_what_was_embedded(
     assert events.events[-1].stage == "embedding"
 
 
+async def test_a_daily_limit_pause_says_so_and_when_it_resumes(
+    committed_job: int, session_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    embedder = FakeEmbeddingProvider(fail_after=3, retry_after=4320.0, bucket="rpd")
+    events = Events()
+    with pytest.raises(QuotaPaused) as caught:
+        await run_job(session_factory, committed_job, embedder, events)
+    assert caught.value.reason == "rpd"
+
+    job, _, _, _ = await state(session_factory, committed_job)
+    assert job.error_code == "waiting_for_quota"  # The same state, so the page and resume work
+    message = job.error or ""
+    assert "daily" in message and "resumes automatically" in message
+    assert "1 hour 12 minutes" in message and "UTC" in message
+    assert events.events[-1].error == message
+
+    embedder.fail_after = None  # The next day: it carries on by itself
+    await run_job(session_factory, committed_job, embedder)
+    job, _, embedded, total = await state(session_factory, committed_job)
+    assert (job.stage, job.error_code, embedded == total) == (JobStage.DONE, None, True)
+
+
 async def test_after_the_quota_resets_the_job_resumes_where_it_stopped(
     committed_job: int, session_factory: async_sessionmaker[AsyncSession]
 ) -> None:
@@ -756,3 +778,19 @@ async def test_identical_texts_in_one_batch_are_sent_once(
     assert len(provider.documents) == 1
     assert result.embedded == 2 == result.total
     assert [float(v) for v in vectors[0]] == [float(v) for v in vectors[1]]
+
+
+def test_the_waiting_message_names_the_limit_and_the_resume_time() -> None:
+    from datetime import UTC, datetime
+
+    from app.services.ingestion import WAITING_MESSAGE, waiting_message
+
+    now = datetime(2026, 12, 20, 13, 0, tzinfo=UTC)
+    assert waiting_message(QuotaPaused(30, 1, 2), now) == WAITING_MESSAGE
+    daily = waiting_message(QuotaPaused(4320, 1, 2, "rpd"), now)
+    assert "daily" in daily and "in about 1 hour 12 minutes (around 14:12 UTC)" in daily
+    minute = waiting_message(QuotaPaused(45, 1, 2, "rpm"), now)
+    assert "daily" not in minute and "in about 1 minute (around 13:00 UTC)" in minute
+    assert "in about 2 hours (around 15:00 UTC)" in waiting_message(
+        QuotaPaused(7200, 1, 2, "provider"), now
+    )
