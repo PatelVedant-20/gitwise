@@ -18,5 +18,6 @@
 | [0014](0014-repository-summary-facts-from-manifests-prose-from-model.md) | The repository summary takes its facts from manifests and only its prose from the model | Accepted |
 | [0015](0015-architecture-overview-structure-from-graph-labels-from-model.md) | The architecture overview takes its structure from the dependency graph and only its labels from a model | Accepted |
 | [0016](0016-content-security-policy-without-nonces.md) | Send a fixed Content-Security-Policy, not one with per-request nonces | Accepted |
+| [0017](0017-bounded-embedding-and-vector-reuse.md) | Embed a bounded, prioritised subset of chunks, and reuse vectors by content hash | Accepted |
 
 New ADRs copy the template in any existing file and take the next number.
