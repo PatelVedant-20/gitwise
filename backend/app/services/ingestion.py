@@ -24,7 +24,7 @@ from app.services.architecture import generate_architecture
 from app.services.complexity import run_complexity_report
 from app.services.download import repo_snapshot
 from app.services.embed_policy import apply_embedding_policy
-from app.services.embedding_stage import embed_pending
+from app.services.embedding_stage import embed_pending, reuse_embeddings
 from app.services.embeddings import EmbeddingProvider
 from app.services.filters import FilterStats, SourceText, iter_source_files
 from app.services.graph import ImportRef, extract_imports
@@ -218,6 +218,9 @@ async def _index(
     job.chunks_total = plan.total
     job.chunks_keyword_only = len(plan.keyword_only)
     job.chunks_capped = plan.capped
+    # Vectors for text that was embedded before are copied now, while the older snapshot of this
+    # repository still exists: pruning it (below) would take them away.
+    reused = await reuse_embeddings(session, repo.id, settings.embed_model)
     logger.info(
         "repository indexed",
         extra={
@@ -226,6 +229,7 @@ async def _index(
             "chunks": writer.chunks_written,
             "keyword_only": len(plan.keyword_only),
             "capped": plan.capped,
+            "reused": reused,
             "edges": edges,
         },
     )
@@ -292,7 +296,12 @@ async def _embed(
 
     try:
         await embed_pending(
-            session, repo.id, embedder, batch_size=settings.embed_batch_size, on_batch=on_batch
+            session,
+            repo.id,
+            embedder,
+            batch_size=settings.embed_batch_size,
+            on_batch=on_batch,
+            model=settings.embed_model,
         )
     except QuotaPaused:
         # Everything embedded so far is saved. Tell the user why nothing moves for a while.
