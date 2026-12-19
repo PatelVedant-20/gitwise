@@ -123,3 +123,62 @@ test("every page has its own title", async ({ page, signedIn }) => {
   }
   expect(titles.size).toBe(6);
 });
+
+test.describe("content security policy", () => {
+  test("is sent on every response, and locks down frames, objects, forms and other origins", async ({
+    page,
+  }) => {
+    const response = await page.request.get("/signin");
+    const policy = response.headers()["content-security-policy"] ?? "";
+    for (const rule of [
+      "default-src 'self'",
+      "object-src 'none'",
+      "base-uri 'self'",
+      "frame-ancestors 'none'",
+    ]) {
+      expect(policy).toContain(rule);
+    }
+    expect(policy).toContain("connect-src 'self' http://api.test");
+    expect(policy).not.toMatch(/script-src[^;]*\*/);
+    expect(policy).not.toContain("unsafe-eval");
+  });
+
+  test("no page or flow breaks it", async ({ page, signedIn }) => {
+    const violations: string[] = [];
+    await page.addInitScript(() => {
+      document.addEventListener("securitypolicyviolation", (event) => {
+        const w = window as unknown as { __csp?: string[] };
+        (w.__csp ??= []).push(`${event.violatedDirective} ${event.blockedURI}`);
+      });
+    });
+    page.on("console", (message) => {
+      if (/content security policy/i.test(message.text()))
+        violations.push(message.text());
+    });
+    await signedIn();
+    for (const { url, ready } of signedInPages) {
+      await page.goto(url);
+      await ready(page);
+      violations.push(
+        ...((await page.evaluate(
+          () => (window as unknown as { __csp?: string[] }).__csp,
+        )) ?? []),
+      );
+    }
+    // The chat stream and a file explanation make their own requests to the API.
+    await page.goto("/repos/3/chat");
+    await page
+      .getByRole("textbox", { name: "Ask about this repo" })
+      .fill("Hi?");
+    await page.keyboard.press("Enter");
+    await expect(
+      page.getByText("1 citation verified against retrieved code"),
+    ).toBeVisible();
+    violations.push(
+      ...((await page.evaluate(
+        () => (window as unknown as { __csp?: string[] }).__csp,
+      )) ?? []),
+    );
+    expect(violations).toEqual([]);
+  });
+});
