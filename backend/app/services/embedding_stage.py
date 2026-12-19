@@ -191,7 +191,7 @@ async def embed_pending(
                 "embedding paused for quota",
                 extra={"repo_id": repo_id, "embedded": embedded, "retry_after": exc.retry_after},
             )
-            raise QuotaPaused(exc.retry_after, embedded, state.total) from exc
+            raise QuotaPaused(exc.retry_after, embedded, state.total, reason=exc.bucket) from exc
         except EmbeddingError as exc:
             raise EmbeddingStageError(str(exc)) from exc
         if len(unique) != len(first):

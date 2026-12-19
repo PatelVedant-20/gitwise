@@ -18,6 +18,7 @@ from app.services.embeddings import (
     GeminiEmbeddingProvider,
     backoff_delay,
     normalize,
+    retry_after_of,
 )
 from app.services.throttle import ThrottleError
 from tests.fake_embeddings import FakeEmbedder, FakeEmbeddingProvider, embedding_response
@@ -55,6 +56,8 @@ class FakeThrottle:
     def __init__(self, refuse: bool = False) -> None:
         self.refuse = refuse
         self.acquired: list[tuple[str, int, int, float]] = []
+        self.blocked: list[tuple[str, float]] = []
+        self.refunded: list[tuple[str, int, int]] = []
 
     async def acquire(
         self, name: str, tokens: int = 0, *, requests: int = 1, wait: float = 0.0
@@ -62,6 +65,12 @@ class FakeThrottle:
         self.acquired.append((name, tokens, requests, wait))
         if self.refuse:
             raise ThrottleError(name, 12.0)
+
+    async def block(self, name: str, seconds: float) -> None:
+        self.blocked.append((name, seconds))
+
+    async def refund(self, name: str, tokens: int = 0, requests: int = 1) -> None:
+        self.refunded.append((name, tokens, requests))
 
 
 # ---- what is asked of the provider --------------------------------------------------------
@@ -246,12 +255,91 @@ async def test_the_bucket_is_checked_before_every_request_and_blocks_it() -> Non
     assert len(embedder.calls) == 1  # Only the first call; the blocked one sent nothing
 
 
-async def test_every_retry_takes_a_fresh_slot_from_the_bucket() -> None:
-    embedder = FakeEmbedder([rate_limit_error(), None])
+async def test_a_retry_does_not_charge_the_bucket_again() -> None:
+    embedder = FakeEmbedder([rate_limit_error(), rate_limit_error(), None])
     throttle = FakeThrottle()
     gemini = GeminiEmbeddingProvider(settings(), throttle, embedder=embedder, sleep=Sleeper())  # type: ignore[arg-type]
     await gemini.embed_documents(["a"])
-    assert len(throttle.acquired) == 2
+    assert len(embedder.calls) == 3
+    assert len(throttle.acquired) == 1  # Charged once, however often it was retried
+    assert throttle.refunded == []  # It succeeded, so nothing is given back
+
+
+async def test_a_batch_that_gave_up_is_refunded_and_the_bucket_is_blocked() -> None:
+    embedder = FakeEmbedder([rate_limit_error()] * 10)
+    throttle = FakeThrottle()
+    gemini = GeminiEmbeddingProvider(
+        settings(embed_max_attempts=2),
+        throttle,
+        embedder=embedder,
+        sleep=Sleeper(),  # type: ignore[arg-type]
+    )
+    with pytest.raises(ThrottleError):
+        await gemini.embed_documents(["abcd" * 10])
+    assert throttle.refunded == [("gemini-embed", 10, 1)]
+    assert throttle.blocked == [("gemini-embed", 60.0)]
+
+
+async def test_a_rejected_request_is_refunded_too() -> None:
+    throttle = FakeThrottle()
+    gemini = GeminiEmbeddingProvider(
+        settings(),
+        throttle,
+        embedder=FakeEmbedder([bad_request_error()]),
+        sleep=Sleeper(),  # type: ignore[arg-type]
+    )
+    with pytest.raises(EmbeddingError):
+        await gemini.embed_query("q")
+    assert len(throttle.refunded) == 1
+
+
+def stated_429(headers: dict[str, str] | None = None, message: str = "quota") -> Exception:
+    request = httpx.Request("POST", "https://example.test/embed")
+    response = httpx.Response(429, headers=headers or {}, request=request)
+    return litellm.exceptions.RateLimitError(
+        message, llm_provider="gemini", model=MODEL, response=response
+    )
+
+
+def test_the_delay_a_429_asks_for_is_read_from_the_header_or_the_message() -> None:
+    assert retry_after_of(stated_429({"Retry-After": "42"})) == 42.0
+    assert retry_after_of(stated_429(message="Quota exceeded. Please retry in 34.5s.")) == 34.5
+    assert retry_after_of(stated_429(message='{"retryDelay": "9s"}')) == 9.0
+    assert retry_after_of(stated_429({"Retry-After": "not a number"})) is None
+    assert retry_after_of(stated_429()) is None
+    assert retry_after_of(ValueError("boom")) is None
+    assert retry_after_of(stated_429({"Retry-After": "999999999"})) == 24 * 3600.0
+
+
+async def test_a_short_stated_delay_is_slept_instead_of_the_backoff() -> None:
+    embedder = FakeEmbedder([stated_429({"Retry-After": "7"}), None])
+    sleeper = Sleeper()
+    await provider(embedder, sleeper).embed_documents(["a"])
+    assert sleeper.delays == [7.0] and len(embedder.calls) == 2
+
+
+async def test_a_long_stated_delay_stops_at_once_and_blocks_everyone_else() -> None:
+    embedder = FakeEmbedder([stated_429({"Retry-After": "4000"})] * 10)
+    throttle = FakeThrottle()
+    sleeper = Sleeper()
+    gemini = GeminiEmbeddingProvider(settings(), throttle, embedder=embedder, sleep=sleeper)  # type: ignore[arg-type]
+    with pytest.raises(ThrottleError) as caught:
+        await gemini.embed_documents(["a"])
+    assert len(embedder.calls) == 1 and sleeper.delays == []  # Nothing sent that would fail
+    assert (caught.value.retry_after, caught.value.bucket) == (4000.0, "provider")
+    assert throttle.blocked == [("gemini-embed", 4000.0)]
+    assert len(throttle.refunded) == 1
+
+
+async def test_the_inline_wait_comes_from_the_settings() -> None:
+    throttle = FakeThrottle()
+    gemini = GeminiEmbeddingProvider(
+        settings(embed_inline_wait_seconds=41.0),
+        throttle,
+        embedder=FakeEmbedder(),  # type: ignore[arg-type]
+    )
+    await gemini.embed_documents(["a"])
+    assert throttle.acquired[0][3] == 41.0
 
 
 # ---- the fake and the real wire format ----------------------------------------------------------

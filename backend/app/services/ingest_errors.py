@@ -14,9 +14,14 @@ class EmbeddingStageError(RetryableError):
 class QuotaPaused(Exception):
     """The embedding quota is used up. Not a failure: the task comes back after `retry_after`."""
 
-    def __init__(self, retry_after: float, embedded: int, total: int) -> None:
+    def __init__(
+        self, retry_after: float, embedded: int, total: int, reason: str | None = None
+    ) -> None:
         super().__init__(f"embedding paused for {retry_after:.0f}s at {embedded}/{total}")
         self.retry_after = retry_after
+        # Which limit ran out: "rpd" (the free daily limit), "rpm", "tpm", "provider" (the
+        # provider said to wait) or None when unknown.
+        self.reason = reason
         self.embedded = embedded
         self.total = total
 

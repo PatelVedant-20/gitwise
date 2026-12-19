@@ -16,16 +16,22 @@ class FakeEmbeddingProvider:
     back to None to "reset the quota".
     """
 
-    def __init__(self, fail_after: int | None = None, retry_after: float = 30.0) -> None:
+    def __init__(
+        self,
+        fail_after: int | None = None,
+        retry_after: float = 30.0,
+        bucket: str | None = None,
+    ) -> None:
         self.fail_after = fail_after
         self.retry_after = retry_after
+        self.bucket = bucket
         self.documents: list[str] = []
         self.queries: list[str] = []
         self.batches: list[int] = []
 
     async def embed_documents(self, texts: list[str]) -> list[Vector]:
         if self.fail_after is not None and len(self.documents) + len(texts) > self.fail_after:
-            raise ThrottleError("gemini-embed", self.retry_after)
+            raise ThrottleError("gemini-embed", self.retry_after, self.bucket)
         self.documents.extend(texts)
         self.batches.append(len(texts))
         return [fake_embedding(text) for text in texts]
