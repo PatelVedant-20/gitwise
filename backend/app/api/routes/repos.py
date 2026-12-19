@@ -68,3 +68,19 @@ async def list_repos(
 async def get_repo(repo_id: int, user: CurrentUser, session: DbSession) -> RepoOut:
     repo = await repos_service.get_repo(session, user, repo_id)
     return RepoOut.model_validate(repo)
+
+
+@router.delete(
+    "/{repo_id}",
+    status_code=204,
+    dependencies=[Depends(rate_limit("repo_unlink", 30, 60))],
+    responses=error_responses(401, 404, 422, 429),
+)
+async def remove_repo(repo_id: int, user: CurrentUser, session: DbSession) -> Response:
+    """Remove a repository from the caller's list.
+
+    Only the caller's link is deleted. The indexed data is shared with other users and stays.
+    Importing the same repository again adds it back.
+    """
+    await repos_service.unlink_repo(session, user, repo_id)
+    return Response(status_code=204)

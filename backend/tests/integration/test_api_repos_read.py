@@ -169,3 +169,48 @@ async def test_failed_job_exposes_only_the_safe_message(
     body = (await client.get(f"/api/v1/jobs/{job.id}", headers=ME)).json()
     assert (body["stage"], body["error_code"]) == ("failed", "internal_error")
     assert "Traceback" not in body["error"]
+
+
+async def test_delete_removes_only_my_link_and_keeps_the_shared_repo(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    me = await make_user(db_session, 601)
+    other = await make_user(db_session, 602)
+    repo, job = await make_repo(db_session, me, status=RepoStatus.READY)
+    db_session.add(UserRepo(user_id=other.id, repo_id=repo.id))
+    await db_session.flush()
+
+    response = await client.delete(f"/api/v1/repos/{repo.id}", headers=ME)
+    assert response.status_code == 204
+    assert response.content == b""
+
+    mine = await client.get("/api/v1/repos", headers=ME)
+    theirs = await client.get("/api/v1/repos", headers=OTHER)
+    assert mine.json()["items"] == []
+    assert [item["id"] for item in theirs.json()["items"]] == [repo.id]
+
+    # The shared rows are untouched.
+    assert await db_session.get(Repository, repo.id) is not None
+    assert await db_session.get(IngestionJob, job.id) is not None
+
+
+async def test_deleting_twice_or_a_repo_not_in_my_list_is_404(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    me = await make_user(db_session, 601)
+    other = await make_user(db_session, 602)
+    mine, _ = await make_repo(db_session, me, "mine", status=RepoStatus.READY)
+    theirs, _ = await make_repo(db_session, other, "theirs", status=RepoStatus.READY)
+
+    assert (await client.delete(f"/api/v1/repos/{mine.id}", headers=ME)).status_code == 204
+    again = await client.delete(f"/api/v1/repos/{mine.id}", headers=ME)
+    # A ready repo is readable by anyone, but it is not in my list, so there is nothing to remove.
+    not_mine = await client.delete(f"/api/v1/repos/{theirs.id}", headers=ME)
+    unknown = await client.delete("/api/v1/repos/999999999", headers=ME)
+    assert [r.status_code for r in (again, not_mine, unknown)] == [404, 404, 404]
+    assert again.json()["error"]["code"] == "not_found"
+    assert await db_session.get(UserRepo, (other.id, theirs.id)) is not None
+
+
+async def test_delete_needs_a_token(client: AsyncClient) -> None:
+    assert (await client.delete("/api/v1/repos/1")).status_code == 401
