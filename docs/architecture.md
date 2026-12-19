@@ -154,26 +154,31 @@ backend/
       sample_repo/  # small repo used by tests
 frontend/
   app/
-    dashboard/      # repo list and import form
-    repo/
-      [id]/
+    signin/         # GitHub sign-in
+    repos/          # repository list and import form
+      [id]/         # layout (header, tabs, live progress) and the pages below
         chat/       # cited chat
-        files/      # file browser and code view
-        graph/      # dependency graph
-        analysis/   # summary, architecture, risks
+        files/      # file tree and code viewer
+        graph/      # architecture and dependency graph
+        analysis/   # hotspots, risks, commit history
   components/
-    ui/             # shadcn primitives
-    chat/           # chat input, messages, citation chips
-    code/           # code viewer with line highlighting
-    graph/          # graph canvas and controls
-    repo/           # repo cards, job progress
+    ui/             # buttons, fields, notices, tables, code block
+    layout/         # header, footer, page container
+    chat/           # composer, answers, citation chips and excerpts
+    files/          # tree, viewer, copy link, explain
+    graph/          # SVG graph, table, architecture view
+    analysis/       # hotspots, risks, weekly chart
   lib/
-    api/            # generated types and API client
-    hooks/          # data and SSE hooks
-  mocks/            # API mocks for tests and dev
+    api/            # client, endpoints, errors, types generated from the OpenAPI schema
+    auth/           # session, token, redirects
+    sse/            # fetch-based event stream reader
+    chat/           # stream hook, citation parser, answer blocks
+    files/          # tree and line-range helpers, explain
+    graph/          # layout (no graph library) and descriptions
+    analysis/       # derived figures and polling
   tests/
-    unit/           # component and hook tests
-    e2e/            # browser tests
+    unit/           # component, hook and library tests (Vitest, jsdom)
+    e2e/            # browser tests with accessibility checks (Playwright)
 ```
 
 ## 9. Non-goals for the MVP
