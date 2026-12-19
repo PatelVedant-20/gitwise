@@ -140,6 +140,8 @@ EXPECTED_OPERATIONS = {
     ("get", "/api/v1/repos/{repo_id}/analysis"),
     ("post", "/api/v1/repos/{repo_id}/analysis"),
     ("post", "/api/v1/repos/{repo_id}/chat"),
+    ("get", "/api/v1/repos/{repo_id}/chat/sessions"),
+    ("get", "/api/v1/repos/{repo_id}/chat/sessions/{session_id}/messages"),
     ("post", "/api/v1/repos/{repo_id}/explain"),
 }
 
