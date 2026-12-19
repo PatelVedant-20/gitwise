@@ -26,6 +26,7 @@ from app.schemas.views import RunState
 from app.services import repos as repos_service
 from app.services.architecture import generate_architecture, needs_architecture
 from app.services.complexity import run_complexity_report
+from app.services.explain import generate_finding_notes
 from app.services.github import GitHubClient
 from app.services.history import run_commit_insights
 from app.services.hotspots import run_hotspots
@@ -170,6 +171,12 @@ async def run_analysis(
             ref = RepoRef(repo.owner, repo.name, repo.commit_sha)
             await generate_architecture(session, repo_id, ref, llm)
 
+    async def notes() -> None:
+        # One model call for the findings that have no fresh note. Never fails the run.
+        if llm is not None:
+            ref = RepoRef(repo.owner, repo.name, repo.commit_sha)
+            await generate_finding_notes(session, repo_id, ref, llm)
+
     steps: dict[str, Callable[[], Awaitable[object]]] = {
         "commit_insights": history,
         "hotspots": lambda: run_hotspots(session, repo_id),
@@ -177,6 +184,7 @@ async def run_analysis(
         "risk": lambda: refresh_risk_report(session, repo_id, registry),
         "summary": summary,
         "architecture": architecture,
+        "notes": notes,
     }
     errors: list[str] = []
     for name, step in steps.items():

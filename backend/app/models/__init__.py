@@ -1,3 +1,4 @@
+from app.models.ai_note import AiNote
 from app.models.analysis import Analysis, AnalysisKind
 from app.models.chat_message import ChatMessage, MessageRole
 from app.models.chat_session import ChatSession
@@ -11,6 +12,7 @@ from app.models.user import User
 from app.models.user_repo import UserRepo
 
 __all__ = [
+    "AiNote",
     "Analysis",
     "AnalysisKind",
     "ChatMessage",

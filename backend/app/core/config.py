@@ -46,6 +46,7 @@ class Settings(BaseSettings):
     # Requests per user per minute.
     import_rate_limit: int = 5
     chat_rate_limit: int = 20
+    explain_rate_limit: int = 20
     # The most prompt tokens (estimated as characters / 4) one chat request may use, and the
     # shares of it that the chat history and the repository summary may take.
     chat_prompt_tokens: int = 16_000
@@ -55,6 +56,8 @@ class Settings(BaseSettings):
     # Kept small on purpose: it runs once per repository on the free tier.
     summary_prompt_tokens: int = 2500
     summary_readme_chars: int = 6000
+    # The most file text (characters) one explanation prompt carries.
+    explain_file_chars: int = 12000
     # Requests per user per minute, shared by the tree, file, graph and analysis reads.
     read_rate_limit: int = 120
     # Analysis re-runs per user per hour: each one calls GitHub.

@@ -107,10 +107,10 @@ class ScriptedCompleter:
 
 
 class RepoCompleter:
-    """A stand-in for a model that handles both repository prompts.
+    """A stand-in for a model that handles the repository prompts.
 
-    The architecture prompt (asked for JSON) gets a label for every group id found in the
-    prompt; anything else gets `prose`.
+    The findings prompt gets a note for every finding id; the architecture prompt (also asked
+    for JSON) gets a label for every group id found in the prompt; anything else gets `prose`.
     """
 
     def __init__(self, prose: str = "A small shop with a Python service and a web client.") -> None:
@@ -122,6 +122,10 @@ class RepoCompleter:
         import re
 
         self.calls.append(kwargs)
+        if kwargs.get("response_format") and "<findings>" in kwargs["messages"][1]["content"]:
+            found = re.findall(r'"id":"(n\d+)"', kwargs["messages"][1]["content"])
+            notes = [{"id": i, "note": f"A note about finding {i}."} for i in found]
+            return response(json.dumps({"notes": notes}))
         if kwargs.get("response_format"):
             ids = re.findall(r'"id":"(folder:[^"]*)"', kwargs["messages"][1]["content"])
             groups = [

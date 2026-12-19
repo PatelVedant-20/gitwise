@@ -395,6 +395,7 @@ async def test_analysis_is_empty_before_anything_ran(
         "hotspots": None,
         "risk": None,
         "updated_at": {},
+        "notes": {},
     }
 
 
