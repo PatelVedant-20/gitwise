@@ -8,11 +8,15 @@ import { LoadingRegion, Skeleton } from "@/components/ui/skeleton";
 import { useRepoContext } from "@/components/repos/repo-context";
 import { ApiError, describeError } from "@/lib/api/error";
 import { useFileContent } from "@/lib/chat/queries";
+import { useExplain, explainErrorMessage } from "@/lib/files/explain";
 import { clampRange, filePageHref, parseLineHash } from "@/lib/files/hash";
+import { hashFor, selectLine } from "@/lib/files/lines";
 import { useTree } from "@/lib/files/queries";
 import { countFiles, filterTree } from "@/lib/files/tree";
-import { useLocationHash } from "@/lib/files/use-hash";
+import { setLocationHash, useLocationHash } from "@/lib/files/use-hash";
 import { languageName } from "@/lib/repos/status";
+import { AnswerText } from "@/components/chat/answer-text";
+import { FileActions } from "./file-actions";
 import { CodeViewer } from "./code-viewer";
 import { FileTree } from "./file-tree";
 
@@ -120,7 +124,8 @@ type PaneProps = {
   file: ReturnType<typeof useFileContent>;
 };
 
-function FilePane({ path, hash, file }: PaneProps) {
+function FilePane({ repoId, path, hash, file }: PaneProps) {
+  const explain = useExplain(repoId, path);
   const header = (extra?: string) => (
     <div className="mb-4 flex flex-wrap items-baseline gap-x-4 gap-y-1">
       <h2 className="break-all font-mono text-lg font-medium">{path}</h2>
@@ -201,13 +206,80 @@ function FilePane({ path, hash, file }: PaneProps) {
       {data.content === "" ? (
         <p className="text-muted">This file is empty.</p>
       ) : (
-        <CodeViewer
-          code={data.content}
-          label={path}
-          highlight={range}
-          scrollKey={`${path}${hash}`}
-        />
+        <>
+          <div className="mb-4">
+            <FileActions
+              range={range}
+              totalLines={lineCount}
+              onSelectRange={(next) =>
+                setLocationHash(next ? hashFor(next) : "")
+              }
+              explain={{
+                ask: explain.ask,
+                loading: explain.loading,
+                done: explain.data !== undefined,
+              }}
+            />
+          </div>
+          <CodeViewer
+            code={data.content}
+            label={path}
+            highlight={range}
+            scrollKey={`${path}${hash}`}
+            onSelectLine={(line, extend) =>
+              setLocationHash(hashFor(selectLine(range, line, extend)))
+            }
+          />
+          <p className="mt-2 text-sm text-muted">
+            Click a line number to select it, and Shift-click to select a range.
+          </p>
+          <Explanation explain={explain} />
+        </>
       )}
+    </div>
+  );
+}
+
+function Explanation({ explain }: { explain: ReturnType<typeof useExplain> }) {
+  return (
+    <div className="mt-8">
+      <p role="status" className="sr-only">
+        {explain.data ? "Explanation ready." : ""}
+      </p>
+      {explain.loading ? (
+        <LoadingRegion label="Explaining this file">
+          <Skeleton className="h-5 w-full" />
+          <Skeleton className="mt-3 h-5 w-4/5" />
+        </LoadingRegion>
+      ) : null}
+      {explain.error && !explain.loading ? (
+        <Notice tone="bad" title="Could not explain this file">
+          <p>{explainErrorMessage(explain.error)}</p>
+          <Button variant="secondary" className="mt-3" onClick={explain.ask}>
+            Try again
+          </Button>
+        </Notice>
+      ) : null}
+      {explain.data ? (
+        <section aria-labelledby="explain-heading">
+          <h3 id="explain-heading" className="text-sm font-medium text-muted">
+            AI explanation
+          </h3>
+          <AnswerText
+            text={explain.data.explanation}
+            interactive={false}
+            activeKey={null}
+            controls=""
+            onActivate={() => undefined}
+            className="mt-2 max-w-3xl"
+          />
+          <p className="mt-3 text-sm text-muted">
+            {explain.data.cached ? "Saved from an earlier request. " : ""}
+            Written by a model from this file&apos;s indexed text, so check it
+            against the code.
+          </p>
+        </section>
+      ) : null}
     </div>
   );
 }

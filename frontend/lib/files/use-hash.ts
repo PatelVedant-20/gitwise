@@ -19,3 +19,17 @@ export function useLocationHash(): string {
     () => "",
   );
 }
+
+/**
+ * Sets the #fragment without adding a history entry for every click. `replaceState` sends no
+ * event, so the change is announced to `useLocationHash` by hand.
+ */
+export function setLocationHash(hash: string): void {
+  const { pathname, search } = window.location;
+  window.history.replaceState(
+    window.history.state,
+    "",
+    `${pathname}${search}${hash}`,
+  );
+  window.dispatchEvent(new Event("hashchange"));
+}

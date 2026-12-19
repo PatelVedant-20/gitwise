@@ -20,13 +20,21 @@ type Props = {
   highlight: LineRange | null;
   /** Changes when the page should scroll to the highlight again, such as a new file or hash. */
   scrollKey: string;
+  /** Called when a line number is clicked. `extend` is true with Shift. */
+  onSelectLine?: (line: number, extend: boolean) => void;
 };
 
 /**
  * Code with line numbers in a scrolling, focusable region. A file of thousands of lines draws
  * only the lines in view plus a margin, so opening it stays instant.
  */
-export function CodeViewer({ code, label, highlight, scrollKey }: Props) {
+export function CodeViewer({
+  code,
+  label,
+  highlight,
+  scrollKey,
+  onSelectLine,
+}: Props) {
   const lines = useMemo(() => code.split("\n"), [code]);
   const windowed = lines.length > WINDOW_FROM;
   const region = useRef<HTMLDivElement>(null);
@@ -41,6 +49,10 @@ export function CodeViewer({ code, label, highlight, scrollKey }: Props) {
       return;
     }
     const viewport = el.clientHeight || FALLBACK_VIEWPORT;
+    // Lines already in view stay put, so clicking a line number does not make the page jump.
+    const top = (highlight.start - 1) * LINE_HEIGHT;
+    if (top >= el.scrollTop && top + LINE_HEIGHT <= el.scrollTop + viewport)
+      return;
     el.scrollTop = Math.max(
       0,
       (highlight.start - 1) * LINE_HEIGHT - viewport / 3,
@@ -99,7 +111,15 @@ export function CodeViewer({ code, label, highlight, scrollKey }: Props) {
                 <span
                   aria-hidden="true"
                   style={{ minWidth: `${gutter + 2}ch` }}
-                  className="shrink-0 select-none pr-3 text-right text-muted"
+                  onClick={
+                    onSelectLine
+                      ? (event) => onSelectLine(number, event.shiftKey)
+                      : undefined
+                  }
+                  className={cn(
+                    "shrink-0 select-none pr-3 text-right text-muted",
+                    onSelectLine && "cursor-pointer hover:text-ink",
+                  )}
                 >
                   {number}
                 </span>
