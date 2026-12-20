@@ -45,8 +45,8 @@ from app.services.prompts import (
     RepoRef,
     build_chat_prompt,
 )
-from app.services.rerank import Scorer, rerank
-from app.services.retrieval import hybrid_search
+from app.services.rerank import RerankResult, Scorer, rerank
+from app.services.retrieval import FusedHit, hybrid_search
 from app.services.throttle import ThrottleError
 
 logger = logging.getLogger("app.chat")
@@ -176,21 +176,26 @@ async def _once[T](work: Awaitable[T]) -> AsyncIterator[T]:
 
 
 @dataclass
-class _Retrieved:
+class Retrieved:
+    """What a question found and what the model will be shown. The evaluation reads `fused`
+    and `ranked` to score retrieval; the chat itself only needs `prompt`."""
+
     prompt: BuiltPrompt
+    fused: list[FusedHit]
+    ranked: RerankResult
 
 
 class Pipeline(Protocol):
-    async def __call__(self) -> _Retrieved: ...
+    async def __call__(self) -> Retrieved: ...
 
 
-async def _prepare(
+async def prepare(
     start: ChatStart,
     maker: SessionMaker,
     embedder: EmbeddingProvider | None,
     settings: Settings,
     scorer: Scorer | None,
-) -> _Retrieved:
+) -> Retrieved:
     """Embed the question, search, rerank and build the prompt."""
     vector = None
     if embedder is not None:
@@ -228,7 +233,7 @@ async def _prepare(
             "vector": vector is not None,
         },
     )
-    return _Retrieved(prompt)
+    return Retrieved(prompt, fused, ranked)
 
 
 async def stream_chat(
@@ -244,8 +249,8 @@ async def stream_chat(
     """The SSE text for one answer. Closing this generator cancels the model request."""
     stream: LLMStream | None = None
     try:
-        retrieved: _Retrieved | None = None
-        preparing = _once(_prepare(start, maker, embedder, settings, scorer))
+        retrieved: Retrieved | None = None
+        preparing = _once(prepare(start, maker, embedder, settings, scorer))
         async with aclosing(_with_heartbeats(preparing, heartbeat_seconds)) as beats:
             async for item in beats:
                 if isinstance(item, _Beat):
