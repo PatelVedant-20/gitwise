@@ -4,7 +4,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Response
 
-from app.api.deps import CurrentUser, DbSession, EnqueueAnalysisDep, RedisDep
+from app.api.deps import CurrentUser, DbSession, EnqueueAnalysisDep, RedisDep, RepoId
 from app.api.responses import error_responses
 from app.core.config import get_settings
 from app.core.rate_limit import rate_limit
@@ -32,7 +32,7 @@ _read_limit = Depends(rate_limit("repo_read", _settings.read_rate_limit, 60))
     dependencies=[_read_limit],
     responses=error_responses(401, 404, 422, 429),
 )
-async def get_tree(repo_id: int, user: CurrentUser, session: DbSession) -> TreeOut:
+async def get_tree(repo_id: RepoId, user: CurrentUser, session: DbSession) -> TreeOut:
     """The folder tree with lines of code and complexity per file and folder."""
     return await repo_views.get_tree(session, user, repo_id)
 
@@ -44,7 +44,7 @@ async def get_tree(repo_id: int, user: CurrentUser, session: DbSession) -> TreeO
     responses=error_responses(401, 404, 422, 429),
 )
 async def get_file(
-    repo_id: int,
+    repo_id: RepoId,
     user: CurrentUser,
     session: DbSession,
     path: Annotated[str, Query(min_length=1, max_length=1024, description="Path in the repo.")],
@@ -60,7 +60,7 @@ async def get_file(
     responses=error_responses(401, 404, 422, 429),
 )
 async def get_graph(
-    repo_id: int,
+    repo_id: RepoId,
     user: CurrentUser,
     session: DbSession,
     depth: Annotated[int, Query(ge=1, le=5, description="Folder levels per node.")] = 1,
@@ -82,7 +82,9 @@ async def get_graph(
     dependencies=[_read_limit],
     responses=error_responses(401, 404, 422, 429),
 )
-async def get_architecture(repo_id: int, user: CurrentUser, session: DbSession) -> ArchitectureOut:
+async def get_architecture(
+    repo_id: RepoId, user: CurrentUser, session: DbSession
+) -> ArchitectureOut:
     """Module groups and how they depend on each other. The groups and connections come from
     the dependency graph; `source` says whether a model or the folder names wrote the labels."""
     return await repo_views.get_architecture(session, user, repo_id)
@@ -94,7 +96,7 @@ async def get_architecture(repo_id: int, user: CurrentUser, session: DbSession) 
     dependencies=[_read_limit],
     responses=error_responses(401, 404, 422, 429),
 )
-async def get_summary(repo_id: int, user: CurrentUser, session: DbSession) -> SummaryOut:
+async def get_summary(repo_id: RepoId, user: CurrentUser, session: DbSession) -> SummaryOut:
     """What the repository is, its stack and how to run it. The stack and steps come from the
     manifests; only the overview is written by a model, and may be `missing`."""
     return await repo_views.get_summary(session, user, repo_id)
@@ -107,7 +109,7 @@ async def get_summary(repo_id: int, user: CurrentUser, session: DbSession) -> Su
     responses=error_responses(401, 404, 422, 429),
 )
 async def get_analysis(
-    repo_id: int, user: CurrentUser, session: DbSession, redis: RedisDep
+    repo_id: RepoId, user: CurrentUser, session: DbSession, redis: RedisDep
 ) -> AnalysisOut:
     """Commit history, complexity, hotspots and risks. A part is null until it is computed."""
     return await repo_views.get_analysis(session, redis, user, repo_id)
@@ -121,7 +123,7 @@ async def get_analysis(
     responses=error_responses(401, 404, 409, 422, 429, 503),
 )
 async def rerun_analysis(
-    repo_id: int,
+    repo_id: RepoId,
     response: Response,
     user: CurrentUser,
     session: DbSession,

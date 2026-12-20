@@ -2,7 +2,16 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Response
 
-from app.api.deps import CurrentUser, DbSession, EnqueueDep, GitHubDep, RedisDep, SettingsDep
+from app.api.deps import (
+    CurrentUser,
+    DbSession,
+    EnqueueDep,
+    GitHubDep,
+    PageOffset,
+    RedisDep,
+    RepoId,
+    SettingsDep,
+)
 from app.api.responses import error_responses
 from app.core.config import get_settings
 from app.core.rate_limit import consume_import_quota, rate_limit
@@ -52,7 +61,7 @@ async def list_repos(
     user: CurrentUser,
     session: DbSession,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
-    offset: Annotated[int, Query(ge=0)] = 0,
+    offset: PageOffset = 0,
 ) -> Page[RepoListItem]:
     """The signed-in user's repos, newest first, with their job, chunk count and languages."""
     repos, total = await repos_service.list_repos(session, user, limit, offset)
@@ -65,7 +74,7 @@ async def list_repos(
 
 
 @router.get("/{repo_id}", response_model=RepoListItem, responses=error_responses(401, 404, 422))
-async def get_repo(repo_id: int, user: CurrentUser, session: DbSession) -> RepoListItem:
+async def get_repo(repo_id: RepoId, user: CurrentUser, session: DbSession) -> RepoListItem:
     """One repo, with its job, chunk count, languages and description, like a list row."""
     return await repos_service.get_repo_detail(session, user, repo_id)
 
@@ -76,7 +85,7 @@ async def get_repo(repo_id: int, user: CurrentUser, session: DbSession) -> RepoL
     dependencies=[Depends(rate_limit("repo_unlink", 30, 60))],
     responses=error_responses(401, 404, 422, 429),
 )
-async def remove_repo(repo_id: int, user: CurrentUser, session: DbSession) -> Response:
+async def remove_repo(repo_id: RepoId, user: CurrentUser, session: DbSession) -> Response:
     """Remove a repository from the caller's list.
 
     Only the caller's link is deleted. The indexed data is shared with other users and stays.

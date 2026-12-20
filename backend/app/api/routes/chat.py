@@ -4,7 +4,17 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
 
-from app.api.deps import CurrentUser, DbSession, EmbedderDep, LlmDep, SessionMakerDep, SettingsDep
+from app.api.deps import (
+    CurrentUser,
+    DbSession,
+    EmbedderDep,
+    LlmDep,
+    PageOffset,
+    RepoId,
+    SessionId,
+    SessionMakerDep,
+    SettingsDep,
+)
 from app.api.responses import EventStreamResponse, error_responses
 from app.core.config import get_settings
 from app.core.rate_limit import rate_limit
@@ -36,7 +46,7 @@ _settings = get_settings()
     },
 )
 async def chat(
-    repo_id: int,
+    repo_id: RepoId,
     body: ChatRequest,
     user: CurrentUser,
     session: DbSession,
@@ -66,11 +76,11 @@ _read_limit = Depends(rate_limit("repo_read", _settings.read_rate_limit, 60))
     responses=error_responses(401, 404, 422, 429),
 )
 async def list_chat_sessions(
-    repo_id: int,
+    repo_id: RepoId,
     user: CurrentUser,
     session: DbSession,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
-    offset: Annotated[int, Query(ge=0)] = 0,
+    offset: PageOffset = 0,
 ) -> Page[ChatSessionOut]:
     """The caller's conversations about this repository, most recent first.
 
@@ -86,7 +96,7 @@ async def list_chat_sessions(
     responses=error_responses(401, 404, 422, 429),
 )
 async def get_chat_messages(
-    repo_id: int, session_id: int, user: CurrentUser, session: DbSession
+    repo_id: RepoId, session_id: SessionId, user: CurrentUser, session: DbSession
 ) -> ChatHistoryOut:
     """One of the caller's conversations with all its messages, oldest first."""
     return await chat_history.get_history(session, user, repo_id, session_id)

@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends
 
-from app.api.deps import CurrentUser, DbSession, RedisDep, SessionMakerDep
+from app.api.deps import CurrentUser, DbSession, JobId, RedisDep, SessionMakerDep
 from app.api.responses import EventStreamResponse, error_responses
 from app.core.rate_limit import rate_limit
 from app.schemas.repo import JobOut
@@ -11,7 +11,7 @@ router = APIRouter(prefix="/jobs", tags=["jobs"])
 
 
 @router.get("/{job_id}", response_model=JobOut, responses=error_responses(401, 404, 422))
-async def get_job(job_id: int, user: CurrentUser, session: DbSession) -> JobOut:
+async def get_job(job_id: JobId, user: CurrentUser, session: DbSession) -> JobOut:
     """Stage, progress (0 to 100) and error of an import."""
     job = await repos_service.get_job(session, user, job_id)
     return JobOut.model_validate(job)
@@ -34,7 +34,7 @@ async def get_job(job_id: int, user: CurrentUser, session: DbSession) -> JobOut:
     },
 )
 async def job_events(
-    job_id: int,
+    job_id: JobId,
     user: CurrentUser,
     session: DbSession,
     redis: RedisDep,
