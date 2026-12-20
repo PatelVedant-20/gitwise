@@ -19,3 +19,6 @@ node_modules/
 htmlcov/
 coverage.xml
 coverage.json
+
+# Evaluation: every real provider answer and embedding, so re-scoring never calls the API
+.eval_cache/
