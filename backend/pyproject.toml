@@ -56,6 +56,8 @@ testpaths = ["tests"]
 # The sample repo holds files that look like tests. They are data, never collected.
 norecursedirs = ["fixtures"]
 asyncio_mode = "auto"
+# Always say why a test was skipped. The only skips are the two real-model tests (RUN_SLOW_TESTS).
+addopts = "-rs"
 markers = [
     "slow: loads the real reranker model. Needs `uv sync --extra rerank`, a model download, and RUN_SLOW_TESTS=1.",
 ]
