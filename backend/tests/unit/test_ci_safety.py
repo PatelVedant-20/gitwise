@@ -22,3 +22,27 @@ def test_importing_the_app_does_not_load_the_model_libraries() -> None:
     )
     result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
+
+
+def test_the_evaluation_harness_is_off_unless_it_is_switched_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """CI and the test suite must never reach a real provider through the evaluation code."""
+    from evaluation.budget import EvalSettings
+
+    monkeypatch.delenv("EVAL_REAL", raising=False)
+    settings = EvalSettings.from_env()
+    assert settings.real is False
+    with pytest.raises(SystemExit):
+        settings.require_real()
+
+
+def test_importing_the_evaluation_code_does_not_load_a_provider_or_touch_the_network() -> None:
+    code = (
+        "import sys, socket\n"
+        "def deny(*a, **k): raise SystemExit('network used at import')\n"
+        "socket.socket.connect = deny\n"
+        "import evaluation.budget, evaluation.cache, evaluation.providers\n"
+    )
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr

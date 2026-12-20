@@ -282,14 +282,20 @@ async def test_many_disconnects_do_not_leak_connections(
     maker,
     redis_client: aioredis.Redis,  # type: ignore[no-untyped-def]
 ) -> None:
+    async def subscribed_clients() -> int:
+        clients = await redis_client.client_list()
+        return sum(1 for c in clients if "subscribe" in c.get("cmd", ""))
+
+    # Counted against what was there before: a developer's own worker or API on the same Redis
+    # server holds a subscription too, and is not ours to count.
+    already = await subscribed_clients()
     job, _, _ = await make_job(db_session, JobStage.PARSING, 10)
     for _ in range(25):
         stream = stream_job_events(redis_client, maker, job.id, heartbeat_seconds=5)
         await anext(stream)
         await stream.aclose()
     assert await subscribers(redis_client, job.id) == 0
-    clients = await redis_client.client_list()
-    assert sum(1 for c in clients if "subscribe" in c.get("cmd", "")) == 0
+    assert await subscribed_clients() == already
 
 
 # ---- the endpoint ----------------------------------------------------------------------
