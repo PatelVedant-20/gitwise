@@ -1,0 +1,97 @@
+{
+  "repo": "uuidjs/uuid",
+  "sha": "4337511b5539394296d45d1ce3e07daa51ce968a",
+  "licence": "MIT",
+  "questions": [
+    {
+      "id": "uuid-01",
+      "tags": ["single", "pinned-detail"],
+      "question": "What exactly does the validate function accept? Which UUID versions and variants match, and are the nil and max UUIDs accepted?",
+      "answerable": true,
+      "expected_files": ["src/regex.ts", "src/validate.ts"],
+      "expected_symbols": ["validate"],
+      "facts": ["versions 1 to 8", "variant 8, 9, a or b", "nil accepted", "max accepted", "case-insensitive"]
+    },
+    {
+      "id": "uuid-02",
+      "tags": ["single"],
+      "question": "What does the version function return for a valid UUID and what does it do when the input is not a valid UUID?",
+      "answerable": true,
+      "expected_files": ["src/version.ts"],
+      "expected_symbols": ["version"],
+      "facts": ["throws TypeError", "Invalid UUID", "reads the version digit"]
+    },
+    {
+      "id": "uuid-03",
+      "tags": ["multi"],
+      "question": "When does v4() use crypto.randomUUID, and otherwise where do its random bytes come from? Which bits does it set for the version and variant?",
+      "answerable": true,
+      "expected_files": ["src/v4.ts", "src/rng.ts"],
+      "expected_symbols": ["v4", "_v4", "rng"],
+      "facts": ["no buf and no options", "crypto.randomUUID", "crypto.getRandomValues", "0x40", "0x80"]
+    },
+    {
+      "id": "uuid-04",
+      "tags": ["single", "pinned-detail"],
+      "question": "Which options does v7() accept, and how does it keep UUIDs ordered when several are made in the same millisecond, including what happens when the sequence counter rolls over?",
+      "answerable": true,
+      "expected_files": ["src/v7.ts", "src/types.ts"],
+      "expected_symbols": ["v7", "updateV7State", "Version7Options"],
+      "facts": ["random", "msecs", "seq", "rng", "32-bit", "msecs is incremented on rollover"]
+    },
+    {
+      "id": "uuid-05",
+      "tags": ["multi", "pinned-detail"],
+      "question": "How are name-based UUIDs (v3 and v5) built, which hash does each use, and what are the predefined DNS and URL namespace values?",
+      "answerable": true,
+      "expected_files": ["src/v35.ts", "src/v3.ts", "src/v5.ts"],
+      "expected_symbols": ["v35", "DNS", "URL"],
+      "facts": ["md5", "sha1", "6ba7b810-9dad-11d1-80b4-00c04fd430c8", "6ba7b811-9dad-11d1-80b4-00c04fd430c8"]
+    },
+    {
+      "id": "uuid-06",
+      "tags": ["config", "pinned-detail"],
+      "question": "What does `npm test` run in this repository, what is built before it, and which two builds does the build script produce?",
+      "answerable": true,
+      "expected_files": ["package.json", "scripts/build.sh"],
+      "expected_symbols": [],
+      "facts": ["node --test", "dist-node/test", "pretest runs the build when a .git directory exists", "dist", "dist-node"]
+    },
+    {
+      "id": "uuid-07",
+      "tags": ["test"],
+      "question": "What does the test for validate check, and where do its test cases come from?",
+      "answerable": true,
+      "expected_files": ["src/test/validate.test.ts", "src/test/test_constants.ts"],
+      "expected_symbols": ["TESTS"],
+      "facts": ["expectedValidate", "TESTS"]
+    },
+    {
+      "id": "uuid-08",
+      "tags": ["single", "pinned-detail"],
+      "question": "Which subcommands does the uuid command-line tool support, and how can a namespace be given for v3 and v5?",
+      "answerable": true,
+      "expected_files": ["src/uuid-bin.ts"],
+      "expected_symbols": ["usage"],
+      "facts": ["v1", "v3", "v4", "v5", "v6", "v7", "URL", "DNS"]
+    },
+    {
+      "id": "uuid-09",
+      "tags": ["unanswerable"],
+      "question": "Which ORM or database adapter does this library provide for storing UUIDs as a column type?",
+      "answerable": false,
+      "expected_files": [],
+      "expected_symbols": [],
+      "facts": []
+    },
+    {
+      "id": "uuid-10",
+      "tags": ["unanswerable"],
+      "question": "Which function generates ULIDs, and how does it differ from v7()?",
+      "answerable": false,
+      "expected_files": [],
+      "expected_symbols": [],
+      "facts": []
+    }
+  ]
+}

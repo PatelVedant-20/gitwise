@@ -1,0 +1,97 @@
+{
+  "repo": "kvesteri/validators",
+  "sha": "22786cc6e7283a0fa452c179797e447f798db9f0",
+  "licence": "MIT",
+  "questions": [
+    {
+      "id": "val-01",
+      "tags": ["single", "pinned-detail"],
+      "question": "Which environment variable makes the validators raise a ValidationError instead of returning it, and what exact value must it have?",
+      "answerable": true,
+      "expected_files": ["src/validators/utils.py"],
+      "expected_symbols": ["validator"],
+      "facts": ["RAISE_VALIDATION_ERROR", "True"]
+    },
+    {
+      "id": "val-02",
+      "tags": ["multi"],
+      "question": "How is the length validator built on top of the between validator, and what does length do when min_val or max_val is negative?",
+      "answerable": true,
+      "expected_files": ["src/validators/length.py", "src/validators/between.py"],
+      "expected_symbols": ["length", "between"],
+      "facts": ["calls between", "ValueError", "cannot be negative"]
+    },
+    {
+      "id": "val-03",
+      "tags": ["single", "pinned-detail"],
+      "question": "What are the maximum lengths the email validator allows for the local part and for the domain part, and which keyword options does it accept?",
+      "answerable": true,
+      "expected_files": ["src/validators/email.py"],
+      "expected_symbols": ["email"],
+      "facts": ["64", "253", "ipv6_address", "ipv4_address", "simple_host", "rfc_1034", "rfc_2782"]
+    },
+    {
+      "id": "val-04",
+      "tags": ["single"],
+      "question": "Which algorithm does the generic card_number validator use to check a card number, and what does it return for a value that contains a non-digit character?",
+      "answerable": true,
+      "expected_files": ["src/validators/card.py"],
+      "expected_symbols": ["card_number"],
+      "facts": ["Luhn", "modulo 10", "invalid"]
+    },
+    {
+      "id": "val-05",
+      "tags": ["config", "pinned-detail"],
+      "question": "Which Python versions does the package require, which build backend does it use, and which optional extra is there for Ethereum addresses?",
+      "answerable": true,
+      "expected_files": ["pyproject.toml"],
+      "expected_symbols": [],
+      "facts": [">=3.11", "setuptools", "crypto-eth-addresses"]
+    },
+    {
+      "id": "val-06",
+      "tags": ["test"],
+      "question": "What behaviours do the tests in tests/test_validation_failure.py check about the r_ve flag and the RAISE_VALIDATION_ERROR environment variable?",
+      "answerable": true,
+      "expected_files": ["tests/test_validation_failure.py"],
+      "expected_symbols": ["test_false_raise_validation_error_flag", "test_environment_still_enables_raise_validation_error", "test_true_raise_validation_error_flag"],
+      "facts": ["false flag returns the error", "environment enables raising even when r_ve=False", "true flag raises"]
+    },
+    {
+      "id": "val-07",
+      "tags": ["multi", "pinned-detail"],
+      "question": "How does the domain validator decide whether a top-level domain is allowed when consider_tld is on, which environment variable changes how the list is cached, and which file holds the list?",
+      "answerable": true,
+      "expected_files": ["src/validators/domain.py", "src/validators/_tld.txt"],
+      "expected_symbols": ["_IanaTLD", "domain"],
+      "facts": ["PYVLD_CACHE_TLD", "_tld.txt", "popular"]
+    },
+    {
+      "id": "val-08",
+      "tags": ["single", "pinned-detail"],
+      "question": "What are the default values of strict_query, may_have_port and private in the url validator, and which parameter lets a caller replace the scheme check?",
+      "answerable": true,
+      "expected_files": ["src/validators/url.py"],
+      "expected_symbols": ["url"],
+      "facts": ["strict_query=True", "may_have_port=True", "private=None", "validate_scheme"]
+    },
+    {
+      "id": "val-09",
+      "tags": ["unanswerable"],
+      "question": "Which validator in this library checks a JSON Web Token (JWT), and what does it verify about the signature?",
+      "answerable": false,
+      "expected_files": [],
+      "expected_symbols": [],
+      "facts": []
+    },
+    {
+      "id": "val-10",
+      "tags": ["unanswerable"],
+      "question": "How do I validate a list of values concurrently with the async API of this library?",
+      "answerable": false,
+      "expected_files": [],
+      "expected_symbols": [],
+      "facts": []
+    }
+  ]
+}
