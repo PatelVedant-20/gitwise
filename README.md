@@ -203,32 +203,6 @@ one answer model):
 at or above 90 (statements, functions, lines) and 85 (branches). These are the gates, not the
 measured coverage.
 
-## Limits (read these)
-
-- **Not hosted.** There is no public instance. You need your own Gemini key and GitHub OAuth app,
-  and a machine that can run Docker. Hosting was planned and cancelled, and nothing here has been
-  run on a free host, so how it would behave there is not known. The architecture notes and some
-  ADRs that mention free hosting describe what was planned, not what was measured.
-- **The evaluation covers one repository.** Only `kvesteri/validators` has been run, with 10
-  questions written by the author of the pipeline. `uuidjs/uuid` and `sindresorhus/conf` are
-  written and frozen but have not been run, so there are no numbers for them. Do not read the
-  results as rates. One question is 10 to 14 percent of any figure.
-- **Citation validity is not truth.** A valid citation means the file and lines exist. It was
-  checked by hand on a sample of 14 of 57, not all.
-- **Not everything is embedded.** By default at most 900 chunks per repository are embedded,
-  source first, and test files are not embedded ([ADR-0017](docs/adr/0017-bounded-embedding-and-vector-reuse.md)).
-  The rest is found by words only.
-- **Partial paths miss.** A search for `src/services` finds nothing, although `services` and
-  `auth.py` alone do ([ADR-0018](docs/adr/0018-index-the-parts-of-dotted-identifiers.md)).
-- **Quota pauses show UTC.** When embedding waits for provider quota, the page says when it
-  resumes in UTC, not in your local time.
-- **Free-tier limits apply.** Imports pause when the embedding quota runs out and continue
-  by themselves, which can take many minutes for a large repository.
-- **Public repositories only,** one indexed snapshot per repository
-  ([ADR-0010](docs/adr/0010-one-snapshot-per-repo.md)), and a size cap (50 MB and 5,000 files by
-  default).
-- **The dependency graph is not cached,** and the reranker is slow on a CPU (see above).
-
 ## Design for a free tier
 
 GitWise was built to run without paying for anything, and that shaped several choices:
@@ -249,24 +223,7 @@ GitWise was built to run without paying for anything, and that shaped several ch
 - **No real model calls in tests or CI.** Fakes stand in, and the real evaluation is opt-in and
   budgeted.
 
-## Adding a demo video or GIF
 
-There is no recording in this repository yet. To add one:
-
-1. Run the app as above and import one small repository. For a recording that needs no model
-   quota, use the seeded repository (`uv run python -m app.db.seed`); chat and "Explain" will
-   need a key, so skip them or record them from a real import.
-2. Record about 30 to 60 seconds of the window: import progress, the overview, a file with a
-   line link, the graph, and one chat answer with a citation. Windows' Snipping Tool can record
-   video (Win+Shift+R), and [ScreenToGif](https://www.screentogif.com/) records GIFs directly.
-3. Keep it small: crop to the app, 1280 pixels wide or less, and under about 10 MB for a GIF
-   (GitHub renders GIFs inline). For a video, upload an `.mp4` by dragging it into a GitHub issue
-   or release editor and use the link it gives you.
-4. Save a GIF as `docs/media/demo.gif`, make sure nothing private is visible (no API keys, no
-   private repositories, no personal data), and add this under the title:
-
-   ```markdown
-   ![GitWise demo](docs/media/demo.gif)
    ```
 
 ## Documentation
