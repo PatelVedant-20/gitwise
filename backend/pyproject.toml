@@ -74,6 +74,7 @@ dev = [
     "mypy>=2.4.1",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
+    "pytest-cov>=7.0",
     "respx>=0.23.1",
     "ruff>=0.17.7",
 ]
@@ -92,3 +93,22 @@ ignore_missing_imports = true
 # Only installed with the optional `rerank` extra, which CI does not install.
 module = ["sentence_transformers", "sentence_transformers.*"]
 ignore_missing_imports = true
+
+[tool.coverage.run]
+source = ["app"]
+branch = true
+# SQLAlchemy's async code runs inside greenlets. Without this, every line that touches the
+# database is reported as never run.
+concurrency = ["thread", "greenlet"]
+
+[tool.coverage.report]
+# Measured at 97% (statements and branches, 20 December 2026). The gate sits two points below so
+# an honest change does not trip it, and well above the roadmap's 80%. Lower it only on purpose.
+fail_under = 95
+show_missing = true
+skip_covered = true
+exclude_also = [
+    "if TYPE_CHECKING:",
+    "raise NotImplementedError",
+    "\\.\\.\\.$",
+]

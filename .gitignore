@@ -12,3 +12,10 @@ node_modules/
 
 # Env
 .env
+
+# Coverage
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+coverage.json
