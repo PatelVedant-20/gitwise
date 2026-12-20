@@ -2,18 +2,18 @@
 
 ## 1. Overview
 
-GitWise takes a public GitHub URL and indexes the repository. It produces an AI summary, an architecture view, a file dependency graph and a risk scan. It also offers a chat whose answers cite files and line ranges, and each citation links to the code. Indexing runs as a background job and streams progress to the browser. Everything runs on free plans.
+GitWise takes a public GitHub URL and indexes the repository. It produces an AI summary, an architecture view, a file dependency graph and a risk scan. It also offers a chat whose answers cite files and line ranges, and each citation links to the code. Indexing runs as a background job and streams progress to the browser. It is built to run on free plans and runs locally; it is not hosted anywhere.
 
 ## 2. Components
 
 ```mermaid
 flowchart LR
     Browser["Browser"]
-    Web["Next.js (Vercel)"]
-    API["FastAPI API (Render)"]
-    Worker["Celery worker (inside API container on Render)"]
-    DB[("Postgres + pgvector (Neon)")]
-    Redis[("Redis (Upstash)")]
+    Web["Next.js (local, port 3000)"]
+    API["FastAPI API (local, port 8000)"]
+    Worker["Celery worker (local process)"]
+    DB[("Postgres + pgvector (Docker)")]
+    Redis[("Redis (Docker)")]
     Ext["External APIs: Gemini (primary), Groq (fallback), GitHub REST"]
 
     Browser -->|"pages, session cookie"| Web
@@ -27,6 +27,8 @@ flowchart LR
     API -->|"HTTPS"| Ext
     Worker -->|"HTTPS"| Ext
 ```
+
+Everything runs on one machine: Postgres and Redis in Docker (`docker-compose.yml`), and the web app, API and worker as separate local processes. Hosting was planned and not done, so nothing here has been run on a hosted service.
 
 ## 3. How modules communicate
 
@@ -118,8 +120,8 @@ sequenceDiagram
 - **Embedding size is chosen once:** 768 dimensions. Changing it means re-embedding every chunk (ADR-0005).
 - **Public repos only:** no GitHub OAuth scopes for private code, no private data to protect.
 - **Groq as overflow:** requests that hit Gemini limits fall back to Groq (ADR-0004).
-- **Neon 1 GB cap:** limits chunk count and drives file filtering and chunk sizing.
-- **Render sleep:** the free API container sleeps when idle, so the first request is slow and in-flight jobs must survive a restart (`acks_late`, resumable stages).
+- **Small database:** free Postgres plans are small (about 1 GB), which is why chunk count is capped and files are filtered. This was a design target; no hosted database was used.
+- **Restarts:** free hosts stop idle processes, so in-flight jobs must survive a restart (`acks_late`, resumable stages). Hosting was not done, so this was not tested on one.
 
 ## 7. Layering rules
 

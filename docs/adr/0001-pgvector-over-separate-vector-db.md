@@ -2,6 +2,11 @@
 - Status: Accepted
 - Date: 2026-12-16
 
+> **Note, 2026-12-20:** the hosting this record assumed (Neon) was never set up, and deployment
+> was cancelled. GitWise runs locally, with Postgres in Docker (`docker-compose.yml`). The
+> decision to keep vectors in the app's Postgres still stands; the Neon storage cap below was
+> never reached or measured.
+
 ## Context
 GitWise stores chunk embeddings and needs to search them per repository and commit SHA. Free tiers matter: every extra service is another account, quota and failure point.
 

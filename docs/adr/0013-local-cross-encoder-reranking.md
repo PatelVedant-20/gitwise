@@ -21,10 +21,10 @@ Hybrid search (vector plus full-text, fused with RRF) returns about 30 chunks. O
 
 ## Alternatives considered
 - **An LLM as the reranker:** accurate, but every question would spend free-tier tokens and a second round trip.
-- **ONNX Runtime with the exported model:** smaller and faster than torch, but needs an export step and extra code to keep in step with the model. Worth revisiting if the install size or the 3.5 s matter.
+- **ONNX Runtime with the exported model:** smaller and faster than torch, but needs an export step and extra code to keep in step with the model. Worth revisiting if the install size or the added time (see [testing.md](../testing.md#chat-first-token-timing)) matter.
 - **No reranking:** keeps the install small. This remains the default behaviour whenever the model is off or unavailable.
 
 ## Consequences
 - A fresh API process answers its first questions in fused order until the model has loaded.
-- The reranker adds about 3.5 s to a question on a laptop CPU. On smaller free hosting it will be slower; lower `RERANK_CANDIDATES` or leave it off.
+- The reranker adds seconds to a question on a CPU. The measured first-token times, with and without it, are in [testing.md](../testing.md#chat-first-token-timing). On slower hardware lower `RERANK_CANDIDATES` or leave it off.
 - Memory: the model and torch add several hundred MB of RAM to every process that loads it. Only the API process warms it up; workers never rerank.

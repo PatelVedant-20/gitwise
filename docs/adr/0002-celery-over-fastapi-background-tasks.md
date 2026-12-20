@@ -2,6 +2,12 @@
 - Status: Accepted
 - Date: 2026-12-16
 
+> **Note, 2026-12-20:** the hosting this record assumed (Render and Upstash) was never set up,
+> and deployment was cancelled. GitWise runs locally, with Redis in Docker and the Celery
+> worker as its own process (`docker-compose.yml`, `make worker`). The decision to use Celery
+> with `acks_late` still stands; the "worker inside the API container" arrangement was a
+> workaround for Render's free plan and is not what runs.
+
 ## Context
 Indexing a repo takes minutes. It must retry on rate limits, survive restarts and report progress. Render's free plan has no background worker service.
 

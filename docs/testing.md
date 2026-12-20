@@ -1,7 +1,7 @@
 # Testing
 
 What runs where, and what is deliberately not automated. Evaluation of answer quality is in
-[evaluation.md](evaluation.md) once it exists.
+[evaluation.md](evaluation.md).
 
 | Layer | Tool | Runs in CI | Calls a real model |
 |---|---|---|---|
@@ -10,7 +10,7 @@ What runs where, and what is deliberately not automated. Evaluation of answer qu
 | Browser | Playwright against a mocked API | yes | never |
 | Read endpoint timing | `backend/scripts/read_timing.py` | **no**, local only | never |
 | Chat first-token timing | `backend/scripts/chat_timing.py` | **no**, local only | never (fake model and embeddings) |
-| Retrieval and answer evaluation | planned, opt-in | **no** | only with `EVAL_REAL=1` |
+| Retrieval and answer evaluation | `backend/evaluation` (see [evaluation.md](evaluation.md)) | **no**, opt-in | only with `EVAL_REAL=1` |
 
 ## The two skipped tests
 
@@ -115,8 +115,8 @@ database, with the 20 streams open at once for the first two rows.
   CPU, is shared, questions wait for it, and many hit its 15 s timeout (`RERANK_TIMEOUT_SECONDS`)
   and fall back to the search order. The run reports how many prompts used the reranker and
   fails if it was asked to measure the reranker and some did not. This agrees with ADR-0013's
-  note that reranking adds seconds on a laptop CPU and is slower on small free hosts. Nothing was
-  changed; it matters for Phase 9, where the free host has less CPU than this laptop.
+  note that reranking adds seconds on a CPU. Nothing was changed. GitWise is not hosted, so how
+  it would run on a smaller machine was not measured.
 - The first run printed the reranker as on while it was not: `RERANK_MODEL` was empty, so the
   search order was kept. The script now sets the model itself, waits for it to load, and counts
   reranked prompts, so that cannot be missed again.
