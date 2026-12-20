@@ -58,6 +58,9 @@ def test_other_hmac_algorithm_is_rejected() -> None:
         {"sub": "1", "exp": int(time.time()) + 60},  # no login
         {"sub": "not-a-number", "login": "x", "exp": int(time.time()) + 60},
         {"sub": "1", "login": "", "exp": int(time.time()) + 60},
+        {"sub": "1", "login": 123, "exp": int(time.time()) + 60},  # login must be text
+        {"sub": "1", "login": ["x"], "exp": int(time.time()) + 60},
+        {"sub": "1", "login": "x", "avatar_url": 5, "exp": int(time.time()) + 60},
     ],
 )
 def test_missing_or_malformed_claims_are_rejected(claims: dict[str, object]) -> None:
@@ -83,3 +86,11 @@ def test_fernet_with_another_key_fails() -> None:
     other = Settings(fernet_key=Fernet.generate_key().decode())  # type: ignore[arg-type]
     with pytest.raises(RuntimeError):
         decrypt_token(encrypted, other)
+
+
+def test_encrypting_without_a_configured_key_fails_loudly_not_silently() -> None:
+    unconfigured = Settings(fernet_key="")  # type: ignore[arg-type]
+    with pytest.raises(RuntimeError, match="FERNET_KEY"):
+        encrypt_token("ghp_secret", unconfigured)
+    with pytest.raises(RuntimeError, match="FERNET_KEY"):
+        decrypt_token("anything", unconfigured)

@@ -1,6 +1,7 @@
 import io
 import stat
 import zipfile
+from collections.abc import AsyncIterator
 from pathlib import Path
 
 import httpx
@@ -221,3 +222,28 @@ async def test_snapshot_rejects_a_non_sha() -> None:
     with pytest.raises(ValueError):
         async with repo_snapshot("o", "n", "main", snapshot_settings()):
             pass
+
+
+@respx.mock
+@pytest.mark.parametrize("status", [400, 410, 418, 451])
+async def test_snapshot_other_client_errors_are_a_plain_download_failure(status: int) -> None:
+    respx.get(ZIP_URL).respond(status)
+    with pytest.raises(IngestError) as info:
+        async with repo_snapshot("o", "n", SHA, snapshot_settings()):
+            pass
+    assert info.value.code == "download_failed"
+
+
+@respx.mock
+async def test_snapshot_stops_a_stream_that_never_says_how_big_it_is() -> None:
+    """No Content-Length header (a chunked reply), so only counting the bytes can stop it."""
+
+    async def endless() -> AsyncIterator[bytes]:
+        for _ in range(50):
+            yield b"\x00" * (64 * 1024)  # 3.2 MB in all, the cap is 1 MB
+
+    respx.get(ZIP_URL).mock(return_value=httpx.Response(200, content=endless()))
+    with pytest.raises(IngestError) as info:
+        async with repo_snapshot("o", "n", SHA, snapshot_settings()):
+            pass
+    assert info.value.code == "repo_too_large"
