@@ -44,7 +44,8 @@ jobs:
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run mypy app
-      - run: uv run pytest
+      # Coverage is gated by fail_under in pyproject.toml. It traces greenlets, so the run is slower.
+      - run: uv run pytest --cov
 
   frontend:
     runs-on: ubuntu-latest
