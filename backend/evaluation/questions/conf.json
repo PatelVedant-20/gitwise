@@ -1,0 +1,97 @@
+{
+  "repo": "sindresorhus/conf",
+  "sha": "4b4895551419a7aa162048b45a70cc605cc789df",
+  "licence": "MIT",
+  "questions": [
+    {
+      "id": "conf-01",
+      "tags": ["single", "pinned-detail"],
+      "question": "Which encryption algorithms does Conf support, and which one is the default?",
+      "answerable": true,
+      "expected_files": ["source/index.ts", "source/types.ts"],
+      "expected_symbols": ["supportedEncryptionAlgorithms", "defaultEncryptionAlgorithm", "encryptionAlgorithm"],
+      "facts": ["aes-256-cbc", "aes-256-gcm", "aes-256-ctr", "default is aes-256-cbc"]
+    },
+    {
+      "id": "conf-02",
+      "tags": ["multi", "pinned-detail"],
+      "question": "What is the default projectSuffix, and how does it, together with projectName, decide where the config file is stored when no cwd is given?",
+      "answerable": true,
+      "expected_files": ["source/index.ts", "source/types.ts"],
+      "expected_symbols": ["projectSuffix", "projectName", "envPaths"],
+      "facts": ["nodejs", "env-paths", "config directory"]
+    },
+    {
+      "id": "conf-03",
+      "tags": ["single", "pinned-detail"],
+      "question": "With the watch option on, how long does the store wait to let a burst of file events settle, and does that wait differ between operating systems?",
+      "answerable": true,
+      "expected_files": ["source/index.ts"],
+      "expected_symbols": ["debounceFn", "reportChange"],
+      "facts": ["100 ms on Windows and macOS", "1000 ms on Linux", "fs.watch", "fs.watchFile"]
+    },
+    {
+      "id": "conf-04",
+      "tags": ["single"],
+      "question": "Which types of value does set() refuse to store, and what error does it throw for them?",
+      "answerable": true,
+      "expected_files": ["source/index.ts"],
+      "expected_symbols": ["checkValueType", "nonJsonTypes"],
+      "facts": ["undefined", "symbol", "function", "TypeError", "not supported by JSON"]
+    },
+    {
+      "id": "conf-05",
+      "tags": ["multi", "pinned-detail"],
+      "question": "Where does Conf keep the migration version inside the stored config, and under which internal key names?",
+      "answerable": true,
+      "expected_files": ["source/index.ts", "source/types.ts"],
+      "expected_symbols": ["INTERNAL_KEY", "MIGRATION_KEY", "COMPLETED_RANGE_MIGRATIONS_KEY"],
+      "facts": ["__internal__", "__internal__.migrations.version", "completedRanges"]
+    },
+    {
+      "id": "conf-06",
+      "tags": ["config", "pinned-detail"],
+      "question": "Which Node.js version does the package require, and what exactly does `npm test` run?",
+      "answerable": true,
+      "expected_files": ["package.json"],
+      "expected_symbols": [],
+      "facts": [">=22", "xo", "tsc --noEmit", "tsx --test"]
+    },
+    {
+      "id": "conf-07",
+      "tags": ["test"],
+      "question": "What do the tests in test/cache.ts verify about the cache option?",
+      "answerable": true,
+      "expected_files": ["test/cache.ts"],
+      "expected_symbols": [],
+      "facts": ["reads from memory instead of the file"]
+    },
+    {
+      "id": "conf-08",
+      "tags": ["single", "pinned-detail"],
+      "question": "What is the default for the configFileMode option, and what input types and range does Conf accept for it?",
+      "answerable": true,
+      "expected_files": ["source/types.ts", "source/index.ts"],
+      "expected_symbols": ["configFileMode", "maxConfigFileMode"],
+      "facts": ["0o666 reduced by the process umask", "number or octal string", "0 to 0o7777"]
+    },
+    {
+      "id": "conf-09",
+      "tags": ["unanswerable"],
+      "question": "Which option turns on gzip compression of the stored config file, and what is its default compression level?",
+      "answerable": false,
+      "expected_files": [],
+      "expected_symbols": [],
+      "facts": []
+    },
+    {
+      "id": "conf-10",
+      "tags": ["unanswerable"],
+      "question": "How do I sync the config to a remote server or cloud storage with this library?",
+      "answerable": false,
+      "expected_files": [],
+      "expected_symbols": [],
+      "facts": []
+    }
+  ]
+}
