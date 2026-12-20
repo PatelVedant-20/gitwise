@@ -65,7 +65,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm typecheck
-      - run: pnpm test
+      # Coverage thresholds are in vitest.config.mts.
+      - run: pnpm test:coverage
       - run: pnpm contrast
       # A plain production build. These values only have to exist; nothing here is a real secret.
       - run: pnpm build
