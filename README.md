@@ -203,28 +203,6 @@ one answer model):
 at or above 90 (statements, functions, lines) and 85 (branches). These are the gates, not the
 measured coverage.
 
-## Design for a free tier
-
-GitWise was built to run without paying for anything, and that shaped several choices:
-
-- **Quota is the bottleneck, so it is managed.** Every model and embedding call goes through one
-  throttle per provider, set below the free limits in `.env`. When a limit is hit anyway, the job
-  pauses and resumes where it stopped, and nothing is embedded twice.
-- **Fewer embeddings.** Identical chunk text reuses its vector, low-value files are skipped, and
-  the per-repository chunk cap keeps one import from using a day's quota.
-  See [ADR-0017](docs/adr/0017-bounded-embedding-and-vector-reuse.md).
-- **One small vector size.** 768 dimensions, which keeps the index small
-  ([ADR-0005](docs/adr/0005-gemini-embeddings-at-768-dimensions.md)).
-- **Models only where they add something.** Facts, metrics and graph structure are computed.
-  The model writes prose and labels, so a failed call degrades a sentence, not a page.
-- **A fallback provider.** Requests that hit Gemini's limits can go to Groq
-  ([ADR-0004](docs/adr/0004-litellm-as-only-llm-entry-point.md)).
-- **Heavy parts are opt-in.** The reranker needs an extra install and is off by default.
-- **No real model calls in tests or CI.** Fakes stand in, and the real evaluation is opt-in and
-  budgeted.
-
-
-   ```
 
 ## Documentation
 
