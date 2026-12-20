@@ -156,3 +156,21 @@ async def test_the_owner_only_endpoint_is_skipped_for_a_user_without_the_repo(
     assert "GET /repos/{id}/chat/sessions" not in names
     assert "GET /repos/{id}/tree" in names
     assert "skipped GET /repos/{id}/chat/sessions" in capsys.readouterr().out
+
+
+def test_an_endpoint_with_its_own_budget_is_held_to_that_one() -> None:
+    graph = summarize("graph", [800.0] * 10, [200] * 10, 1.0, 0)
+    graph.budget_ms = 1000.0
+    other = summarize("tree", [800.0] * 10, [200] * 10, 1.0, 0)
+    assert passed([graph], 500)  # Over the general 500 ms, inside its own 1 s
+    assert not passed([other], 500)
+    assert "OVER BUDGET" not in render([graph], 500)
+    assert "(limit 1000 ms)" in render([graph], 500)
+    graph.p95_ms = 1200.0
+    assert not passed([graph], 500) and "OVER BUDGET" in render([graph], 500)
+
+
+def test_the_graph_target_carries_the_one_second_budget() -> None:
+    budgets = {t.name: t.budget_ms for t in targets_for(1, "a.py")}
+    assert budgets["GET /repos/{id}/graph"] == read_timing.GRAPH_BUDGET_MS == 1000.0
+    assert sum(1 for value in budgets.values() if value is not None) == 1
