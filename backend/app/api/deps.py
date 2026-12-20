@@ -2,7 +2,7 @@
 
 from typing import Annotated
 
-from fastapi import Depends, Request
+from fastapi import Depends, Path, Query, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,6 +18,14 @@ from app.services.llm import LLMClient, build_llm
 from app.services.throttle import Throttle, limits_from_settings
 from app.services.users import get_or_create_user
 from app.workers.queue import EnqueueAnalysis, EnqueueIngest, enqueue_analysis, enqueue_ingest
+
+# Ids are 32 bit integers in the database. A larger number in a URL would reach the query and
+# come back as a server error, so it is refused here as a validation error instead.
+INT32_MAX = 2**31 - 1
+RepoId = Annotated[int, Path(ge=1, le=INT32_MAX)]
+JobId = Annotated[int, Path(ge=1, le=INT32_MAX)]
+SessionId = Annotated[int, Path(ge=1, le=INT32_MAX)]
+PageOffset = Annotated[int, Query(ge=0, le=INT32_MAX)]
 
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 DbSession = Annotated[AsyncSession, Depends(get_db)]
