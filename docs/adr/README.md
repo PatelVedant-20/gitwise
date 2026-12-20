@@ -19,5 +19,6 @@
 | [0015](0015-architecture-overview-structure-from-graph-labels-from-model.md) | The architecture overview takes its structure from the dependency graph and only its labels from a model | Accepted |
 | [0016](0016-content-security-policy-without-nonces.md) | Send a fixed Content-Security-Policy, not one with per-request nonces | Accepted |
 | [0017](0017-bounded-embedding-and-vector-reuse.md) | Embed a bounded, prioritised subset of chunks, and reuse vectors by content hash | Accepted |
+| [0018](0018-index-the-parts-of-dotted-identifiers.md) | Index the parts of dotted identifiers and paths in the full-text column | Accepted |
 
 New ADRs copy the template in any existing file and take the next number.
