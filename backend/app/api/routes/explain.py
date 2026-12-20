@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter, Depends
 
-from app.api.deps import CurrentUser, DbSession, LlmDep, SettingsDep
+from app.api.deps import CurrentUser, DbSession, LlmDep, RepoId, SettingsDep
 from app.api.responses import error_responses
 from app.core.config import get_settings
 from app.core.rate_limit import rate_limit
@@ -21,7 +21,7 @@ _settings = get_settings()
     responses=error_responses(401, 404, 422, 429, 503),
 )
 async def explain_file(
-    repo_id: int,
+    repo_id: RepoId,
     body: ExplainRequest,
     user: CurrentUser,
     session: DbSession,

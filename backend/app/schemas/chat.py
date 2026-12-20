@@ -10,7 +10,10 @@ Message = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, 
 
 class ChatRequest(BaseModel):
     session_id: int | None = Field(
-        default=None, description="Continue this conversation. Omit it to start a new one."
+        default=None,
+        ge=1,
+        le=2**31 - 1,
+        description="Continue this conversation. Omit it to start a new one.",
     )
     message: Message
 
