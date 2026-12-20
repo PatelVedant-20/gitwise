@@ -1,7 +1,14 @@
-"""The real cross-encoder. Skipped unless asked for: it downloads about 90 MB of weights.
+"""The real cross-encoder. These are the 2 tests a normal run reports as skipped.
 
-uv sync --extra rerank
-$env:RUN_SLOW_TESTS = "1"; uv run pytest -m slow
+They load the actual model (about 90 MB of weights, downloaded on first use) and take a while,
+so CI never runs them and the model is not a dependency of the app (ADR-0013). Everything
+else about the reranker is tested with a fake scorer in test_rerank.py.
+
+    uv sync --extra rerank
+    $env:RUN_SLOW_TESTS = "1"; uv run pytest -m slow -rs
+
+With RUN_SLOW_TESTS=1 but the extra missing, they fail with that instruction instead of
+skipping, so a deliberate run can never pass by running nothing.
 """
 
 import os
@@ -14,7 +21,11 @@ from app.services.rerank import _Loader, load_scorer
 
 pytestmark = [
     pytest.mark.slow,
-    pytest.mark.skipif(os.getenv("RUN_SLOW_TESTS") != "1", reason="set RUN_SLOW_TESTS=1 to run"),
+    pytest.mark.skipif(
+        os.getenv("RUN_SLOW_TESTS") != "1",
+        reason="real reranker model: set RUN_SLOW_TESTS=1 (needs `uv sync --extra rerank` and "
+        "a 90 MB download)",
+    ),
 ]
 
 MODEL = "cross-encoder/ms-marco-MiniLM-L-6-v2"
@@ -22,7 +33,10 @@ MODEL = "cross-encoder/ms-marco-MiniLM-L-6-v2"
 
 @pytest.fixture(scope="module")
 def scorer() -> rerank_module.Scorer:
-    pytest.importorskip("sentence_transformers")
+    try:
+        import sentence_transformers  # noqa: F401
+    except ImportError:
+        pytest.fail("RUN_SLOW_TESTS=1 needs the rerank extra: run `uv sync --extra rerank`")
     rerank_module._loader = _Loader()
     loaded = load_scorer(Settings(rerank_enabled=True, rerank_model=MODEL))  # type: ignore[call-arg]
     assert loaded is not None, "the model did not load"
