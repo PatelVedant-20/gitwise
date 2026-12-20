@@ -26,13 +26,36 @@ async def test_an_identifier_finds_the_code_that_defines_it(db_session: AsyncSes
     assert await contents(db_session, repo.repo_id, "BCRYPT.HASH") == [CODE[1]]
 
 
-async def test_a_dotted_call_is_one_token_in_the_index(db_session: AsyncSession) -> None:
-    """Known limit of the `simple` text search parser: `bcrypt.hash` is indexed like a host
-    name, as one lexeme. Searching the whole dotted name works; its first part alone does not.
-    The vector search is what finds such code from a plain-language question."""
+async def test_the_parts_of_a_dotted_call_are_searchable(db_session: AsyncSession) -> None:
+    """`bcrypt.hash(` used to be indexed as one host-name token, so `bcrypt` and `hash` alone
+    found nothing. The whole dotted name and each part must now work."""
     repo = await seed_repo(db_session, "r", CODE)
     assert await contents(db_session, repo.repo_id, "bcrypt.hash") == [CODE[1]]
-    assert await contents(db_session, repo.repo_id, "bcrypt") == []
+    assert await contents(db_session, repo.repo_id, "bcrypt") == [CODE[1], CODE[2]]
+    assert CODE[1] in await contents(db_session, repo.repo_id, "hash")
+    assert await contents(db_session, repo.repo_id, "check") == [CODE[2]]
+
+
+async def test_the_parts_of_a_file_path_are_searchable(db_session: AsyncSession) -> None:
+    repo = await seed_repo(
+        db_session, "r", ["def run(): ..."], path="src/services/payment-gateway/client.py"
+    )
+    for word in ("services", "payment", "gateway", "client", "py"):
+        assert len(await contents(db_session, repo.repo_id, word)) == 1, word
+    assert await contents(db_session, repo.repo_id, "src/services/payment-gateway/client.py")
+
+
+async def test_other_separators_split_too(db_session: AsyncSession) -> None:
+    code = ["url = config.API_HOST:8080\nlog.info('see std::vector and a.b.c.d')"]
+    repo = await seed_repo(db_session, "r", code)
+    for word in ("config", "API_HOST", "vector", "std", "info", "log"):
+        assert await contents(db_session, repo.repo_id, word) == code, word
+
+
+async def test_a_word_that_is_not_there_still_matches_nothing(db_session: AsyncSession) -> None:
+    repo = await seed_repo(db_session, "r", CODE)
+    assert await contents(db_session, repo.repo_id, "argon2") == []
+    assert await contents(db_session, repo.repo_id, "bcryp") == []  # No prefix matching
 
 
 async def test_a_camel_case_question_finds_snake_case_code(db_session: AsyncSession) -> None:

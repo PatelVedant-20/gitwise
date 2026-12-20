@@ -22,7 +22,14 @@ from app.db.base import Base
 # drop stop words, which mangles identifiers like getUserById.
 # Fixed in the schema and treated as permanent: see ADR-0005.
 EMBEDDING_DIM = 768
-TSV_EXPRESSION = "to_tsvector('simple', coalesce(symbol,'') || ' ' || path || ' ' || content)"
+# The text is indexed twice in one vector: as written, and with `.`, `/`, `:` and `-` turned into
+# spaces. The first keeps `bcrypt.hash` and `app/auth.py` searchable whole; the second adds the
+# parts (`bcrypt`, `hash`, `app`, `auth`, `py`), which the parser would otherwise glue into one
+# host-name or file-path token. See ADR-0018.
+_TSV_TEXT = "coalesce(symbol,'') || ' ' || path || ' ' || content"
+TSV_EXPRESSION = (
+    f"to_tsvector('simple', {_TSV_TEXT} || ' ' || regexp_replace({_TSV_TEXT}, '[./:-]+', ' ', 'g'))"
+)
 
 
 class CodeChunk(Base):
