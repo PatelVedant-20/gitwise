@@ -11,6 +11,24 @@ What runs where, and what is deliberately not automated. Evaluation of answer qu
 | Read endpoint timing | `backend/scripts/read_timing.py` | **no**, local only | never |
 | Retrieval and answer evaluation | planned, opt-in | **no** | only with `EVAL_REAL=1` |
 
+## The two skipped tests
+
+A normal backend run ends with `2 skipped`, and `-rs` (set in `pyproject.toml`) prints why. They
+are both in `backend/tests/unit/test_rerank_real.py` and load the real cross-encoder reranker
+(ADR-0013): one checks that a relevant passage outscores irrelevant ones, the other that 30
+passages are scored in reasonable time. They are skipped because the model is about 90 MB, is
+downloaded on first use, and is an optional extra that CI does not install. The reranker's logic
+is covered with a fake scorer in `test_rerank.py`.
+
+```powershell
+cd backend
+uv sync --extra rerank
+$env:RUN_SLOW_TESTS = "1"; uv run pytest -m slow -rs
+```
+
+Last run on a development machine: 2 passed in 13 s. With `RUN_SLOW_TESTS=1` and the extra
+missing, they fail with that instruction instead of skipping.
+
 ## Read endpoint timing
 
 The roadmap's Phase 8 asks for k6 load tests. This project uses a small Python script instead
