@@ -50,10 +50,10 @@ async def analysed(
 ) -> dict[AnalysisKind, Analysis]:
     """Ingest the sample repo, run the analysis it schedules, and return what was stored."""
     # The history is read relative to "now", which the task takes from the clock.
-    monkeypatch.setattr(
-        "app.services.analysis_run.datetime",
-        type("Clock", (datetime,), {"now": classmethod(lambda cls, tz=None: _NOW)}),
-    )
+    # The weekly buckets are cut in app.services.history, which reads its own clock.
+    clock = type("Clock", (datetime,), {"now": classmethod(lambda cls, tz=None: _NOW)})
+    monkeypatch.setattr("app.services.analysis_run.datetime", clock)
+    monkeypatch.setattr("app.services.history.datetime", clock)
     with respx.mock:
         for name, version in NPM_LATEST.items():
             respx.get(f"{NPM_URL}/{name}/latest").respond(json={"version": version})
