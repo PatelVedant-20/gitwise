@@ -4,8 +4,6 @@ Paste a public GitHub repository and GitWise indexes it, then gives you an AI su
 architecture view, a file dependency graph, a risk scan and a chat whose answers cite exact
 files and lines. Each citation links to the code it points at.
 
-**GitWise is not hosted anywhere.** It runs on your own machine, and this page shows how. There
-is no live demo. A deployment was planned and then cancelled; see [Limits](#limits-read-these).
 
 ## Features
 
